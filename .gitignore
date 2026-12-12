@@ -1,0 +1,4 @@
+node_modules/
+data/
+.esteira/saida/
+.DS_Store
