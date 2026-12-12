@@ -4,9 +4,11 @@ name: Esteira · implementar
 # a partir da main atualizada e a esteira abre o PR. Revisão e merge são sempre humanos.
 # Uma obra por vez no repositório inteiro (fila esteira-obra).
 #
-# Push e CI: o próprio Claude faz `git push origin HEAD` com o token do app do Claude (esse push dispara
-# a CI de push em feature/** e fix/**). O action revoga esse token ao terminar, por isso o PR é aberto
-# depois pela API com o GITHUB_TOKEN; o check da CI de push aparece no PR (mesmo commit).
+# Push e CI: o Claude só commita. Quando ele termina, o gancho Stop (enviar-obra.mjs, passado em --settings)
+# envia a branch com o token do app do Claude, ainda dentro do passo do action (esse push dispara a CI de push
+# em feature/** e fix/**). O action revoga esse token ao terminar, por isso nenhum passo depois consegue
+# enviar e o PR é aberto pela API com o GITHUB_TOKEN; o check da CI de push aparece no PR (mesmo commit).
+# Até 12/12/2026 o push era do Claude, e duas obras "com sucesso" terminaram sem a branch no GitHub.
 #
 # Dois jobs de propósito: o Claude edita e roda testes (código arbitrário) no job "implementar". Nada do que
 # vem depois dele roda naquele runner: o job "concluir" (sem Claude) baixa a main de novo, confere os caminhos
@@ -192,6 +194,9 @@ jobs:
         if: steps.obra.outputs.seguir == 'true'
         timeout-minutes: 45
         uses: anthropics/claude-code-action@v1
+        env:
+          # Lida pelo gancho Stop (enviar-obra.mjs): a única branch que ele envia.
+          ESTEIRA_OBRA_BRANCH: ${{ steps.obra.outputs.branch }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Disparo interno (desbloquear) vem do github-actions[bot]; o action exige que bot esteja na lista.
@@ -200,15 +205,16 @@ jobs:
             Use a skill esteira-implementar para implementar a issue #${{ steps.portao.outputs.issue }} deste repositório.
             Contexto da issue (pedido, proposta aprovada e conversa): .esteira/saida/issue.md
             Você já está na branch `${{ steps.obra.outputs.branch }}`, criada a partir da `${{ steps.obra.outputs.base }}` atualizada. Não troque de branch.
-            Faça commits pequenos nela e termine com `git push origin HEAD` (sem push o trabalho se perde).
+            Faça commits pequenos nela. Não faça push: quando você terminar, a esteira envia a branch sozinha (vai só o que estiver commitado).
             Termine com a saída estruturada pedida.
           claude_args: |
             --model opus
             --max-turns 80
             --permission-mode acceptEdits
-            --append-system-prompt "Responda em português do Brasil. Nunca faça merge, rebase, force push nem push na main."
-            --allowedTools "Read(./**),Glob,Grep,Edit(./src/**),Edit(./public/**),Edit(./test/**),Edit(./README.md),Skill,Task,Agent,Bash(git status),Bash(git status --short),Bash(git diff),Bash(git diff --stat),Bash(git diff --cached),Bash(git diff origin/main...HEAD),Bash(git diff --stat origin/main...HEAD),Bash(git log --oneline -20),Bash(git log --oneline origin/main..HEAD),Bash(git show --stat HEAD),Bash(git add *),Bash(git commit *),Bash(git push origin HEAD),Bash(npm test),Bash(node --test *)"
-            --disallowedTools "WebFetch,WebSearch,Edit(./.github/**),Edit(./.claude/**),Edit(./.esteira/**),Edit(./CLAUDE.md),Edit(./package.json),Edit(./.gitignore),Edit(./.mcp.json),Edit(./.git/**),Read(./.git/**),Read(//proc/**),Read(~/.claude/**),Read(~/.claude.json),Read(~/.config/**),Read(~/.ssh/**),Read(~/.gitconfig),Read(~/.git-credentials),Read(~/.npmrc),Read(~/.docker/**),Read(//home/runner/work/_temp/**),Read(./.env),Read(./.env.*),Bash(git *--output*),Bash(git push --force *),Bash(git push -f *),Bash(git push origin main *),Bash(git rebase *),Bash(git reset --hard *),Bash(git merge *),Bash(gh *),Bash(curl *),Bash(wget *)"
+            --settings '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node .github/esteira/scripts/enviar-obra.mjs","timeout":180}]}]}}'
+            --append-system-prompt "Responda em português do Brasil. Nunca faça push, merge, rebase nem force push: a esteira envia a branch sozinha quando você terminar."
+            --allowedTools "Read(./**),Glob,Grep,Edit(./src/**),Edit(./public/**),Edit(./test/**),Edit(./README.md),Skill,Task,Agent,Bash(git status),Bash(git status --short),Bash(git diff),Bash(git diff --stat),Bash(git diff --cached),Bash(git diff origin/main...HEAD),Bash(git diff --stat origin/main...HEAD),Bash(git log --oneline -20),Bash(git log --oneline origin/main..HEAD),Bash(git show --stat HEAD),Bash(git add *),Bash(git commit *),Bash(npm test),Bash(node --test *)"
+            --disallowedTools "WebFetch,WebSearch,Edit(./.github/**),Edit(./.claude/**),Edit(./.esteira/**),Edit(./CLAUDE.md),Edit(./package.json),Edit(./.gitignore),Edit(./.mcp.json),Edit(./.git/**),Read(./.git/**),Read(//proc/**),Read(~/.claude/**),Read(~/.claude.json),Read(~/.config/**),Read(~/.ssh/**),Read(~/.gitconfig),Read(~/.git-credentials),Read(~/.npmrc),Read(~/.docker/**),Read(//home/runner/work/_temp/**),Read(./.env),Read(./.env.*),Bash(git *--output*),Bash(git push),Bash(git push *),Bash(git rebase *),Bash(git reset --hard *),Bash(git merge *),Bash(gh *),Bash(curl *),Bash(wget *)"
             --json-schema '${{ steps.schema.outputs.json }}'
 
   # Sem Claude e com a main baixada de novo: tudo o que roda aqui é código confiável.
@@ -250,6 +256,9 @@ jobs:
       - name: Confere os caminhos da obra (git diff, sem teto de arquivos)
         id: caminhos
         if: always() && needs.implementar.result == 'success' && needs.implementar.outputs.seguir == 'true'
+        env:
+          # Se a branch não chegou, o motivo usa o que o Claude disse (status nao_consegui).
+          SAIDA: ${{ needs.implementar.outputs.saida }}
         run: node .github/esteira/scripts/caminhos.mjs "$BASE" "$BRANCH"
 
       - name: Abre o PR

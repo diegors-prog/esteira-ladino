@@ -122,6 +122,16 @@ jobs:
             --disallowedTools "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Read(./.git/**),Read(//proc/**),Read(~/.claude/**),Read(~/.claude.json),Read(~/.config/**),Read(~/.ssh/**),Read(~/.gitconfig),Read(~/.git-credentials),Read(~/.npmrc),Read(~/.docker/**),Read(//home/runner/work/_temp/**),Read(./.env),Read(./.env.*)"
             --json-schema '${{ steps.schema.outputs.json }}'
 
+      # Só aqui (o Claude da triagem não roda código nem escreve arquivo) um script nosso pode rodar depois dele.
+      # Lê o arquivo de execução do action (existe mesmo na falha) e diz se foi limite de uso, login recusado,
+      # instabilidade ou resposta fora do formato: o log de repositório público esconde esse texto.
+      - name: Lê o motivo da falha do Claude
+        id: diagnostico
+        if: failure() && steps.claude.outcome == 'failure'
+        env:
+          EXECUCAO: ${{ steps.claude.outputs.execution_file }}
+        run: node .github/esteira/scripts/diagnostico.mjs
+
       - name: Aplica a triagem na issue
         id: aplicar
         if: steps.portao.outputs.rodar == 'true'
@@ -150,7 +160,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           ISSUE: ${{ steps.portao.outputs.issue }}
-          MOTIVO: ${{ steps.claude.outcome == 'failure' && 'o Claude falhou (limite de uso, tempo esgotado ou erro na execução)' || steps.aplicar.outputs.motivo || (job.status == 'cancelled' && 'a triagem foi cancelada ou passou do tempo') || 'erro inesperado na triagem' }}
+          MOTIVO: ${{ steps.claude.outcome == 'failure' && (steps.diagnostico.outputs.motivo || 'o Claude falhou (limite de uso, tempo esgotado ou erro na execução)') || steps.aplicar.outputs.motivo || (job.status == 'cancelled' && 'a triagem foi cancelada ou passou do tempo') || 'erro inesperado na triagem' }}
         run: node .github/esteira/scripts/pausar.mjs "$ISSUE" triagem "$MOTIVO"
 
       - name: Avisa a pausa

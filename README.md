@@ -88,14 +88,20 @@ npm start   # http://localhost:3000
      só pula os avisos.
 3. **Permita que o Actions abra PR:** Settings → Actions → General → Workflow permissions → "Read and write
    permissions" e "Allow GitHub Actions to create and approve pull requests".
-4. **Proteja a `main` com um ruleset** (grátis em repositório público): Settings → Rules → Rulesets → New branch
-   ruleset, alvo `main`, ativo:
-   - "Require a pull request before merging", com 1 aprovação e **"Require review from Code Owners"** (o arquivo
-     `.github/CODEOWNERS` põe você como dono de `.github/`, `.claude/`, `.esteira/`, `CLAUDE.md` e
-     `package.json`; bot nenhum é dono, então aprovação de bot não destrava esses caminhos);
-   - "Require status checks to pass" com os checks da `CI`;
-   - "Block force pushes" e "Restrict deletions";
-   - **nada em "Bypass list"**: nem o app do Claude, nem o GitHub Actions.
+4. **Proteja a `main` com um ruleset** (grátis em repositório público). Faça o merge do PR que traz a esteira
+   **antes**, porque você não pode aprovar o próprio PR. Depois: Settings → Rules → Rulesets → New branch ruleset.
+   - **Enforcement status:** Active (o padrão é Disabled). **Target branches:** "Include default branch", só ela
+     (se pegar todas as branches, o envio da branch da obra é barrado).
+   - "Require a pull request before merging", com **1 aprovação**, **"Require review from Code Owners"** e
+     **"Dismiss stale pull request approvals when new commits are pushed"**. O `.github/CODEOWNERS` põe você como
+     dono de todos os arquivos (`*`): o autor dos PRs da esteira é o `github-actions[bot]`, então o app do Claude
+     poderia aprová-los. Com dono em tudo, só a sua aprovação conta, e um commit novo depois dela a derruba.
+   - "Require status checks to pass" com `testes` e `actionlint` (fonte GitHub Actions), sem "Require branches to
+     be up to date".
+   - "Block force pushes" e "Restrict deletions".
+   - **Bypass list:** só "Repository admin", no modo **"For pull requests only"**, para você fazer merge dos PRs que
+     você mesmo abrir (o GitHub não deixa o autor aprovar o próprio PR). Push direto na `main` continua barrado.
+     Nunca ponha o app do Claude nem o GitHub Actions ali.
 
    Tem que ser **ruleset** (a proteção clássica em Settings → Branches não conta): antes de acordar o Claude numa
    obra, a esteira lê as regras ativas da `main` e, sem PR obrigatório e sem bloqueio de force push, **não roda**
@@ -115,7 +121,18 @@ npm start   # http://localhost:3000
    ```
 
 Se o PR mostrar a CI "aguardando aprovação", é porque o GitHub pede aprovação para rodar workflows em PR criado por
-automação. A CI do push da branch roda sozinha e aparece no PR do mesmo jeito.
+automação. A CI do push da branch roda sozinha e aparece no PR do mesmo jeito. Se os checks exigidos ficarem em
+"Expected — Waiting for status to be reported", clique em "Approve workflows to run" no próprio PR (no navegador).
+
+**Quem envia a branch:** o Claude só commita. Quando ele termina, um gancho do Claude Code (`Stop`, passado em
+`--settings` pelos workflows) roda `enviar-obra.mjs` e envia a branch com o token do app do Claude, ainda dentro do
+passo do action (que revoga o token no fim). Antes o envio era do Claude, e a permissão só aceitava o texto exato
+`git push origin HEAD`: em 12/12/2026 duas obras terminaram "com sucesso" sem a branch chegar ao GitHub.
+
+**Quando o Claude falha**, a triagem diz o motivo na pausa (limite de uso com o horário em que libera, login
+recusado, instabilidade da API ou resposta fora do formato), lido do arquivo de execução do action, porque o log de
+repositório público esconde esse texto. Nas obras isso não é possível: o Claude roda código ali, então nada nosso
+roda no mesmo job depois dele. Se a triagem passou e a obra falhou logo de cara, quase sempre é limite de uso.
 
 ## Filas: uma obra por vez
 

@@ -1,6 +1,10 @@
-# Caminhos que mudam a própria esteira ou as regras do Claude: só entram com revisão do dono.
+# Todo arquivo tem dono: nenhum PR entra sem a aprovação dele, nem um que só mexa no código do app.
+# Sem a linha "*", o app do Claude poderia aprovar (e um Claude manipulado, fazer merge de) um PR da esteira
+# que só toca src/, public/ ou test/: o autor desses PRs é o github-actions[bot], não o app.
 # Só vale quando o ruleset da main exige "Require review from Code Owners" (README, Configuração, passo 4).
-# Bot nenhum é dono: aprovação de bot não destrava estes caminhos.
+# Bot nenhum é dono: aprovação de bot não destrava nada. A última regra que casa vence; as linhas de baixo
+# deixam explícitos os caminhos que mudam a própria esteira ou as regras do Claude.
+*               @diegors-prog
 /.github/       @diegors-prog
 /.claude/       @diegors-prog
 /.esteira/      @diegors-prog
