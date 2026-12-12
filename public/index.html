@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Tarefas</title>
+    <link rel="stylesheet" href="/style.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <main class="pagina">
+      <h1>Tarefas</h1>
+
+      <form id="form-tarefa" class="formulario" novalidate>
+        <label for="titulo">Nova tarefa</label>
+        <div class="linha">
+          <input
+            id="titulo"
+            name="titulo"
+            type="text"
+            required
+            autocomplete="off"
+            aria-describedby="dica-titulo mensagem">
+          <button type="submit">Adicionar</button>
+        </div>
+        <p id="dica-titulo" class="dica">Até 120 caracteres.</p>
+      </form>
+
+      <p id="mensagem" class="mensagem" role="status" aria-live="polite"></p>
+
+      <section aria-labelledby="titulo-lista">
+        <h2 id="titulo-lista">Minha lista</h2>
+        <p id="carregando" class="estado">Carregando…</p>
+        <p id="vazio" class="estado" hidden>Nenhuma tarefa ainda. Que tal criar a primeira?</p>
+        <div id="erro-lista" class="estado erro" hidden>
+          <p>Não foi possível carregar as tarefas.</p>
+          <button id="recarregar" type="button">Tentar de novo</button>
+        </div>
+        <ul id="lista" class="lista"></ul>
+      </section>
+    </main>
+  </body>
+</html>

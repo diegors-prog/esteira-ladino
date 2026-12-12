@@ -1,0 +1,46 @@
+name: Esteira · guarda da main
+
+# Todo commit que chega na main precisa vir de um PR mergeado. Se não vier: issue esteira:alerta + aviso.
+# Só alerta; não reverte. No repositório público a proteção de branch é grátis: o README manda ligar.
+# Também garante os labels da esteira: num repositório novo o esteira:ideia precisa existir antes da primeira
+# ideia (o formulário e o `gh issue create --label` não aplicam label que não existe).
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  guarda:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Garante os labels da esteira
+        continue-on-error: true # label faltando não pode impedir a guarda
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/esteira/scripts/labels.mjs
+      - name: Confere os commits do push
+        id: guarda
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/esteira/scripts/guarda-main.mjs
+      - name: Avisa no Telegram
+        if: steps.guarda.outputs.aviso != ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: ${{ steps.guarda.outputs.aviso }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}

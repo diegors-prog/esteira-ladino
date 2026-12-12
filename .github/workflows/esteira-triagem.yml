@@ -1,0 +1,174 @@
+name: Esteira · triagem
+
+# Ideia nova, resposta às perguntas, ajuste de proposta ou "tentar de novo" → o PO (Claude) faz a triagem.
+# Repositório público: o job "decidir" (sem segredo, sem fila) filtra quem pode; só o que passa entra na fila.
+# Texto de usuário (corpo, comentário, título) nunca é interpolado em run: — só via env.
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Número da issue
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  decidir:
+    # Filtro barato: só o label esteira:ideia, comentário em issue (não PR) que não é de bot nem da esteira.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && github.event.label.name == 'esteira:ideia' && github.event.sender.type != 'Bot') ||
+      (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
+        github.event.comment.user.type != 'Bot' && !contains(github.event.comment.body, '<!-- esteira:bot'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      rodar: ${{ steps.portao.outputs.rodar }}
+      issue: ${{ steps.portao.outputs.issue }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Autoriza (pessoa, estado, anti-loop)
+        id: portao
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/esteira/scripts/autorizar.mjs triagem
+
+  triar:
+    needs: decidir
+    if: needs.decidir.outputs.rodar == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: esteira-conversa
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      issues: write
+      id-token: write # troca OIDC pelo token do app do Claude
+    env:
+      # Tira credenciais (OAuth do Claude, OIDC do Actions) do ambiente dos subprocessos que o Claude abrir.
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # Na fila o estado pode ter mudado (outro run andou na frente): decide de novo com dados frescos.
+      - name: Confere de novo depois da fila
+        id: portao
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/esteira/scripts/autorizar.mjs triagem
+
+      - name: Garante os labels
+        if: steps.portao.outputs.rodar == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/esteira/scripts/labels.mjs
+
+      - name: Monta o contexto da issue
+        if: steps.portao.outputs.rodar == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ISSUE: ${{ steps.portao.outputs.issue }}
+        run: |
+          echo '.esteira/saida/' >> .git/info/exclude
+          node .github/esteira/scripts/contexto-issue.mjs "$ISSUE" .esteira/saida/issue.md
+
+      - name: Lê o schema da saída
+        id: schema
+        if: steps.portao.outputs.rodar == 'true'
+        run: node .github/esteira/scripts/schemas.mjs triagem
+
+      # Só leitura de verdade: sem Bash (git log/diff/show aceitam --output=<arquivo> e gravariam no workspace,
+      # de onde os passos seguintes rodam) e Read restrito ao repositório, sem .git, /proc, arquivos de credencial da home e $RUNNER_TEMP (não a home inteira: o workspace mora nela).
+      # timeout no PASSO (menor que o do job): estourou, o passo falha e a pausa roda.
+      - name: PO faz a triagem (Claude, só leitura)
+        id: claude
+        if: steps.portao.outputs.rodar == 'true'
+        timeout-minutes: 20
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            Use a skill esteira-triar para fazer a triagem da issue #${{ steps.portao.outputs.issue }} deste repositório.
+            Contexto da issue (já filtrado; só pessoas autorizadas): .esteira/saida/issue.md
+            Rodada: ${{ steps.portao.outputs.rodada }} de no máximo ${{ steps.portao.outputs.max_rodadas }}.
+            Não altere arquivos. Termine com a saída estruturada pedida.
+          claude_args: |
+            --model sonnet
+            --max-turns 40
+            --permission-mode dontAsk
+            --allowedTools "Read(./**),Glob,Grep,Skill,Task,Agent"
+            --disallowedTools "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Read(./.git/**),Read(//proc/**),Read(~/.claude/**),Read(~/.claude.json),Read(~/.config/**),Read(~/.ssh/**),Read(~/.gitconfig),Read(~/.git-credentials),Read(~/.npmrc),Read(~/.docker/**),Read(//home/runner/work/_temp/**),Read(./.env),Read(./.env.*)"
+            --json-schema '${{ steps.schema.outputs.json }}'
+
+      - name: Aplica a triagem na issue
+        id: aplicar
+        if: steps.portao.outputs.rodar == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SAIDA: ${{ steps.claude.outputs.structured_output }}
+          ISSUE: ${{ steps.portao.outputs.issue }}
+          RODADA: ${{ steps.portao.outputs.rodada }}
+        run: node .github/esteira/scripts/aplicar-triagem.mjs
+
+      - name: Avisa no Telegram
+        if: steps.portao.outputs.rodar == 'true' && steps.aplicar.outputs.aviso != ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: ${{ steps.aplicar.outputs.aviso }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      # ---- falha: pausa a issue com o motivo e avisa (um aviso só) ----
+      # failure() || cancelled(): job cancelado (inclusive por timeout do job) também pausa, senão a issue
+      # fica presa sem aviso.
+      - name: Pausa a issue
+        id: pausar
+        if: (failure() || cancelled()) && steps.portao.outputs.rodar == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ISSUE: ${{ steps.portao.outputs.issue }}
+          MOTIVO: ${{ steps.claude.outcome == 'failure' && 'o Claude falhou (limite de uso, tempo esgotado ou erro na execução)' || steps.aplicar.outputs.motivo || (job.status == 'cancelled' && 'a triagem foi cancelada ou passou do tempo') || 'erro inesperado na triagem' }}
+        run: node .github/esteira/scripts/pausar.mjs "$ISSUE" triagem "$MOTIVO"
+
+      - name: Avisa a pausa
+        if: (failure() || cancelled()) && steps.portao.outputs.rodar == 'true' && steps.pausar.outputs.aviso != ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: ${{ steps.pausar.outputs.aviso }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      - name: Avisa que nem a pausa deu certo
+        if: (failure() || cancelled()) && steps.portao.outputs.rodar == 'true' && steps.pausar.outputs.aviso == ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: |-
+            ${{ steps.portao.outputs.linha }}
+            A triagem falhou e não consegui registrar a pausa na issue. Veja: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}

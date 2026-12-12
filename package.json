@@ -1,0 +1,14 @@
+{
+  "name": "esteira-ladino",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lista de tarefas de demonstração da esteira ideia → PR.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test \"test/**/*.test.js\" \".github/esteira/scripts/test/**/*.test.mjs\""
+  }
+}
