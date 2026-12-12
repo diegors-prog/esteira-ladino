@@ -39,10 +39,10 @@ jobs:
       issues: read
       actions: write # workflow_dispatch do esteira-implementar
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Desbloqueia dependentes
@@ -66,10 +66,10 @@ jobs:
       issue: ${{ steps.portao.outputs.issue }}
       linha: ${{ steps.portao.outputs.linha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Autoriza (pessoa com "aprovar", estado, anti-loop, main protegida)
@@ -102,16 +102,16 @@ jobs:
       seguir: ${{ steps.obra.outputs.seguir }}
       branch: ${{ steps.obra.outputs.branch }}
       base: ${{ steps.obra.outputs.base }}
-      motivo: ${{ steps.contexto.outputs.motivo }}
+      motivo: ${{ steps.contexto.outputs.motivo || steps.isolamento.outputs.motivo }}
       claude: ${{ steps.claude.outcome }}
       saida: ${{ steps.claude.outputs.structured_output }}
     steps:
       # fetch-depth 0 traz todas as branches já atualizadas (o job só começa depois da fila).
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -170,10 +170,11 @@ jobs:
         if: steps.obra.outputs.seguir == 'true'
         run: node .github/esteira/scripts/schemas.mjs implementacao
 
-      # Mesmos comandos que o claude-code-action usa quando liga o isolamento sozinho (allowed_non_write_users).
+      # Mesmos comandos que o claude-code-action usa quando liga o isolamento sozinho (allowed_non_write_users), mas
+      # obrigatório: sem bwrap funcionando, a obra pausa com o motivo. O job "isolamento" da CI roda os mesmos comandos.
       - name: Prepara o isolamento dos subprocessos (bubblewrap)
+        id: isolamento
         if: steps.obra.outputs.seguir == 'true'
-        continue-on-error: true
         run: |
           if command -v apt-get >/dev/null && command -v sudo >/dev/null; then
             for i in 1 2 3; do
@@ -185,6 +186,12 @@ jobs:
           if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && command -v sudo >/dev/null; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
+          # Obrigatório: o Claude roda aqui o código dos testes que escreve. Sem isolamento, não roda.
+          if ! bwrap --ro-bind / / --unshare-pid true; then
+            echo "motivo=o isolamento dos comandos do Claude (bubblewrap) não ficou pronto no runner; tente de novo" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "isolamento pronto: $(bwrap --version)"
 
       # Permissões: comandos git em forma FECHADA (git log/diff/show com curinga aceitam --output=<arquivo>),
       # Read sem .git, /proc, arquivos de credencial da home e $RUNNER_TEMP (não a home inteira: o workspace mora nela), e nenhuma edição em caminho protegido.
@@ -193,7 +200,7 @@ jobs:
         id: claude
         if: steps.obra.outputs.seguir == 'true'
         timeout-minutes: 45
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           # Lida pelo gancho Stop (enviar-obra.mjs): a única branch que ele envia.
           ESTEIRA_OBRA_BRANCH: ${{ steps.obra.outputs.branch }}
@@ -201,6 +208,11 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Disparo interno (desbloquear) vem do github-actions[bot]; o action exige que bot esteja na lista.
           allowed_bots: github-actions[bot]
+          # Com este campo o token do app sai só com contents/pull_requests/issues + o que vier aqui; sem ele, sai com
+          # TODAS as permissões da instalação (inclusive escrever workflows: um commit da obra poderia trocar um
+          # workflow e ler os segredos no push).
+          additional_permissions: |
+            actions: read
           prompt: |
             Use a skill esteira-implementar para implementar a issue #${{ steps.portao.outputs.issue }} deste repositório.
             Contexto da issue (pedido, proposta aprovada e conversa): .esteira/saida/issue.md
@@ -245,11 +257,11 @@ jobs:
       # código da obra, e o fetch da branch precisa dela em repositório privado.
       - name: Baixa a esteira confiável (main)
         if: always()
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - if: always()
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 

@@ -50,7 +50,9 @@ sem a saída estruturada. O workflow trata isso como falha e pausa a issue.
      sim e use o texto nas outras; o que não foi respondido segue a sua sugestão.
    - `esteira:proposta` com comentário novo: é pedido de ajuste. Reescreva a proposta incorporando o ajuste
      (`acao: propor`); só pergunte se o ajuste criar uma dúvida que muda a solução.
-   - `esteira:pausada`: retome de onde parou, como se fosse a situação anterior à pausa.
+   - `esteira:pausada`: retome de onde parou, como se fosse a situação anterior à pausa. Pausas, falhas e
+     tentativas anteriores são da esteira, não do pedido: não as mencione no `resumo`, na proposta nem na
+     `mensagem_telegram` (o texto da proposta vai parar no PR).
 3. **Confira o código.** Use Grep e Glob antes de abrir arquivo; abra no máximo uns 10 arquivos, só para
    confirmar algo específico ("já existe campo de data?"). Não explore por curiosidade.
 4. **Classifique**:

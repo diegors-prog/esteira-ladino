@@ -1,0 +1,14 @@
+# Atualiza as actions fixadas por SHA nos workflows (o comentário "# vX.Y.Z" ao lado diz a versão).
+# O PR do Dependabot roda a CI no push (branches dependabot/**) e, com o CODEOWNERS, só entra com a sua
+# aprovação. Antes de aprovar uma troca do anthropics/claude-code-action, leia o changelog: ele muda rápido
+# e é quem recebe os seus tokens. A imagem do actionlint (docker://, por digest) não entra aqui: troca à mão.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"

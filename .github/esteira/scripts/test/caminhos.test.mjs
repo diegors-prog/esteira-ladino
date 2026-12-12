@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { REGEX_REF, lerListaDeArquivos, motivoBranchAusente } from '../caminhos.mjs';
+import { REGEX_REF, lerListaDeArquivos, motivoBranchAusente, motivoNaoConseguiu } from '../caminhos.mjs';
 import { topoMudou } from '../ajuste.mjs';
 
 describe('caminhos: motivo quando a branch não chegou ao GitHub', () => {
@@ -12,13 +12,30 @@ describe('caminhos: motivo quando a branch não chegou ao GitHub', () => {
     const saida = JSON.stringify({ status: 'nao_consegui', resumo: 'Os testes não rodam\nporque falta X.' });
     assert.equal(motivoBranchAusente('feature/2-x', saida), 'o Claude não conseguiu implementar: Os testes não rodam porque falta X.');
   });
-  it('resumo com cara de segredo não vai para o comentário', () => {
+  it('resumo com cara de segredo não vai para o comentário (mas o "não consegui" continua valendo)', () => {
     const saida = JSON.stringify({ status: 'nao_consegui', resumo: 'token ghp_abcdefghijklmnopqrstuvwxyz0123' });
-    assert.match(motivoBranchAusente('feature/2-x', saida), /não chegou ao GitHub/);
+    const m = motivoBranchAusente('feature/2-x', saida);
+    assert.equal(m, 'o Claude disse que não conseguiu implementar (veja a execução)');
+    assert.doesNotMatch(m, /ghp_/);
   });
   it('status pronto não troca o motivo, e saída estragada não quebra', () => {
     assert.match(motivoBranchAusente('b', JSON.stringify({ status: 'pronto', resumo: 'feito' })), /não chegou ao GitHub/);
     assert.match(motivoBranchAusente('b', '{estragado'), /não chegou ao GitHub/);
+  });
+});
+
+describe('caminhos: a resposta do Claude vem antes da conferência da branch', () => {
+  it('"nao_consegui" vira o motivo; qualquer outra coisa não', () => {
+    assert.match(motivoNaoConseguiu(JSON.stringify({ status: 'nao_consegui', resumo: 'faltou acesso ao X' })),
+      /^o Claude não conseguiu implementar: faltou acesso ao X$/);
+    assert.equal(motivoNaoConseguiu(JSON.stringify({ status: 'nao_consegui' })), 'o Claude disse que não conseguiu implementar (veja a execução)');
+    for (const outra of ['', '{estragado', 'null', '[]', JSON.stringify({ status: 'pronto' }), JSON.stringify({ status: 'parcial', resumo: 'x' })]) {
+      assert.equal(motivoNaoConseguiu(outra), '', outra);
+    }
+  });
+  it('resumo longo é cortado em 300', () => {
+    const m = motivoNaoConseguiu(JSON.stringify({ status: 'nao_consegui', resumo: 'a'.repeat(1000) }));
+    assert.ok(Array.from(m).length <= 300);
   });
 });
 

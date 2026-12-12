@@ -5,6 +5,8 @@
 // CLI: node caminhos.mjs <base> <branch>   (env opcional SAIDA: saída estruturada do Claude, no implementar)
 //   saídas: proibidos (lista separada por vírgula; vazia = ok), motivo (quando falha)
 //   código de saída 1 quando há caminho protegido (fail-closed: o workflow pausa e avisa).
+//   Com SAIDA dizendo "nao_consegui", pausa ANTES de tudo, com o resumo do Claude: a resposta dele vem
+//   primeiro (em 12/12/2026 a conferência da branch falhou antes e o que o Claude disse se perdeu).
 
 import { execFileSync } from 'node:child_process';
 import {
@@ -29,22 +31,26 @@ export function lerListaDeArquivos(texto) {
 }
 
 /**
- * Motivo público quando a branch da obra não chegou ao GitHub (vai para comentário: nunca a saída do git).
- * saidaTexto = saída estruturada do Claude (env SAIDA, só no implementar): se ele disse que não conseguiu,
- * é isso que vale.
+ * Se a saída estruturada do Claude (env SAIDA, só no implementar) diz "nao_consegui", o motivo público é o
+ * resumo dele (sem cara de segredo); senão ''. Vai para comentário público: nunca a saída do git.
  */
-export function motivoBranchAusente(branch, saidaTexto) {
+export function motivoNaoConseguiu(saidaTexto) {
   let saida = null;
   try {
     saida = JSON.parse(String(saidaTexto ?? ''));
   } catch {
     saida = null;
   }
-  const resumo = typeof saida?.resumo === 'string' ? umaLinha(saida.resumo) : '';
-  if (saida?.status === 'nao_consegui' && resumo && acharSegredos(resumo).length === 0) {
-    return truncar(`o Claude não conseguiu implementar: ${resumo}`, 300);
-  }
-  return truncar(`a branch ${branch} não chegou ao GitHub, nem pelo envio automático do fim da obra (veja o log da execução)`, 300);
+  if (saida?.status !== 'nao_consegui') return '';
+  const resumo = typeof saida.resumo === 'string' ? umaLinha(saida.resumo) : '';
+  if (!resumo || acharSegredos(resumo).length) return 'o Claude disse que não conseguiu implementar (veja a execução)';
+  return truncar(`o Claude não conseguiu implementar: ${resumo}`, 300);
+}
+
+/** Motivo público quando a branch da obra não chegou ao GitHub. */
+export function motivoBranchAusente(branch, saidaTexto) {
+  return motivoNaoConseguiu(saidaTexto)
+    || truncar(`a branch ${branch} não chegou ao GitHub, nem pelo envio automático do fim da obra (veja o log da execução)`, 300);
 }
 
 function git(args) {
@@ -56,6 +62,11 @@ async function main() {
   const [base, branch] = process.argv.slice(2);
   if (!REGEX_REF.test(base ?? '') || !REGEX_REF.test(branch ?? '')) {
     throw new Error('uso: node caminhos.mjs <base> <branch> (nomes de branch válidos)');
+  }
+  const naoConseguiu = motivoNaoConseguiu(process.env.SAIDA);
+  if (naoConseguiu) {
+    escreverSaida('motivo', naoConseguiu);
+    throw new Error(naoConseguiu);
   }
   try {
     git(['fetch', '--no-tags', '--quiet', 'origin',

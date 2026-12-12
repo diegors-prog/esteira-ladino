@@ -35,10 +35,10 @@ jobs:
       base: ${{ steps.portao.outputs.base }}
       linha: ${{ steps.portao.outputs.linha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Autoriza (quem fez o push, PR aberto, topo da branch, trailer, main protegida)
@@ -58,10 +58,10 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Comenta no PR
@@ -102,16 +102,16 @@ jobs:
       CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
     outputs:
       seguir: ${{ steps.topo.outputs.seguir }}
-      motivo: ${{ steps.topo.outputs.motivo }}
+      motivo: ${{ steps.topo.outputs.motivo || steps.isolamento.outputs.motivo }}
       claude: ${{ steps.claude.outcome }}
     steps:
       # fetch-depth 0: traz também a origin/<base> para a conferência de caminhos abaixo.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.decidir.outputs.branch }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -143,8 +143,8 @@ jobs:
           echo "seguir=true" >> "$GITHUB_OUTPUT"
 
       - name: Prepara o isolamento dos subprocessos (bubblewrap)
+        id: isolamento
         if: steps.topo.outputs.seguir == 'true'
-        continue-on-error: true
         run: |
           if command -v apt-get >/dev/null && command -v sudo >/dev/null; then
             for i in 1 2 3; do
@@ -156,6 +156,12 @@ jobs:
           if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && command -v sudo >/dev/null; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
+          # Obrigatório: o Claude roda aqui o código dos testes que escreve. Sem isolamento, não roda.
+          if ! bwrap --ro-bind / / --unshare-pid true; then
+            echo "motivo=o isolamento dos comandos do Claude (bubblewrap) não ficou pronto no runner; tente de novo" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "isolamento pronto: $(bwrap --version)"
 
       # Sem a skill esteira-implementar (ela exige proposta e saída estruturada, que aqui não existem):
       # o objetivo é só deixar a CI verde seguindo o CLAUDE.md.
@@ -163,7 +169,7 @@ jobs:
         id: claude
         if: steps.topo.outputs.seguir == 'true'
         timeout-minutes: 35
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           # Lida pelo gancho Stop (enviar-obra.mjs): o checkout acima deixa a branch do PR com o mesmo nome.
           ESTEIRA_OBRA_BRANCH: ${{ needs.decidir.outputs.branch }}
@@ -214,11 +220,11 @@ jobs:
       # Mantém a credencial: este job não roda código da branch, e o fetch dela precisa disso em repo privado.
       - name: Baixa a esteira confiável (main)
         if: always()
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - if: always()
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 

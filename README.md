@@ -86,8 +86,9 @@ npm start   # http://localhost:3000
      esteira**, separado do bot do seu assistente, e um chat só de avisos: se esse token vazar, quem o tiver só
      manda aviso, não lê as suas conversas nem se passa pelo assistente. Sem esses segredos a esteira funciona e
      só pula os avisos.
-3. **Permita que o Actions abra PR:** Settings → Actions → General → Workflow permissions → "Read and write
-   permissions" e "Allow GitHub Actions to create and approve pull requests".
+3. **Permita que o Actions abra PR:** Settings → Actions → General → Workflow permissions → "Read repository
+   contents and packages permissions" (só leitura: cada job dos workflows declara o que precisa) e marque "Allow
+   GitHub Actions to create and approve pull requests".
 4. **Proteja a `main` com um ruleset** (grátis em repositório público). Faça o merge do PR que traz a esteira
    **antes**, porque você não pode aprovar o próprio PR. Depois: Settings → Rules → Rulesets → New branch ruleset.
    - **Enforcement status:** Active (o padrão é Disabled). **Target branches:** "Include default branch", só ela
@@ -120,9 +121,10 @@ npm start   # http://localhost:3000
    gh label create esteira:ideia --color 0E8A16 --description "Ideia nova, esperando o PO"
    ```
 
-Se o PR mostrar a CI "aguardando aprovação", é porque o GitHub pede aprovação para rodar workflows em PR criado por
-automação. A CI do push da branch roda sozinha e aparece no PR do mesmo jeito. Se os checks exigidos ficarem em
-"Expected — Waiting for status to be reported", clique em "Approve workflows to run" no próprio PR (no navegador).
+**A CI roda só no push** (de `main`, `feature/**`, `fix/**` e `dependabot/**`), nunca em `pull_request`: o PR da
+esteira é aberto com o `GITHUB_TOKEN` e, desde junho de 2026, o GitHub segura o run de pull_request desses PRs
+esperando aprovação manual, o que podia deixar os checks exigidos em "Expected — Waiting". O check do push aparece
+no PR do mesmo jeito (mesmo commit). Branch fora desses padrões não tem CI, e o ruleset barra o merge dela.
 
 **Quem envia a branch:** o Claude só commita. Quando ele termina, um gancho do Claude Code (`Stop`, passado em
 `--settings` pelos workflows) roda `enviar-obra.mjs` e envia a branch com o token do app do Claude, ainda dentro do
@@ -174,12 +176,24 @@ O repositório é público: qualquer pessoa pode abrir issue e comentar. Por iss
 - **A triagem só lê.** Sem Bash, sem edição, e a leitura fica dentro do repositório (sem `.git`, `/proc`,
   arquivos de credencial nem a pasta temporária do runner).
 - **O implementador não mexe na esteira.** `.github/**`, `.claude/**`, `.esteira/**`, `CLAUDE.md`, `package.json`,
-  `.gitignore` e `.mcp.json` são negados por permissão, assim como push na `main`, force push, merge e rebase. Os
+  `.gitignore` e `.mcp.json` são negados por permissão, assim como qualquer push (quem envia a branch é o gancho),
+  merge e rebase. Os
   comandos `git` liberados são formas fechadas (sem `--output`). Depois de cada obra (implementar, ajustar,
   corrigir CI), um job sem Claude confere pelo `git diff` se a branch tocou num desses caminhos e, se tocou, pausa.
 - **O que roda depois do Claude não vem do runner dele.** O Claude roda testes (código), então o que vem depois
   (abrir PR, avisar, pausar) roda em outro job, com a `main` baixada de novo. Credenciais do Claude e do Actions
-  saem do ambiente dos comandos que ele roda (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`).
+  saem do ambiente dos comandos que ele roda (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`), e esses comandos rodam isolados
+  pelo bubblewrap: o isolamento é obrigatório (sem ele, a obra pausa) e o job `isolamento` da CI prova, a cada
+  push, que o runner aceita.
+- **O token do app do Claude tem escopo.** Todo passo do Claude passa `additional_permissions`: sem esse campo, o
+  action pede o token com todas as permissões da instalação, inclusive escrever workflows (um commit da obra
+  poderia trocar um workflow e ler os segredos no push). Com ele, só conteúdo, PRs, issues e leitura do Actions.
+- **Nenhuma action anda sozinha.** Toda action externa está fixada pelo SHA do commit (a imagem do actionlint, pelo
+  digest), com a versão em comentário; o Dependabot abre o PR de atualização toda semana e ele só entra com a sua
+  aprovação. Antes de aprovar uma troca do `claude-code-action`, leia o changelog: é ele quem recebe os tokens.
+- **As regras acima têm teste.** `workflows.test.mjs` falha a CI se uma action perder o pin, se a CI voltar a
+  rodar em `pull_request`, se um passo do Claude ficar sem escopo, se o Claude voltar a ter permissão de push ou se
+  o isolamento ficar opcional ou diferente entre os workflows.
 - **Segredo não sai.** Antes de publicar comentário, PR ou aviso com texto do Claude, a esteira procura formatos de
   token; se achar, não publica e pausa.
 - **Merge é sempre humano**, e o ruleset da `main` garante isso. Sem ruleset, as obras não rodam.
@@ -208,9 +222,11 @@ outra issue ainda aberta e veja o bloqueio.
 ```
 src/, public/, test/     o app da lista de tarefas
 .github/workflows/       CI e os workflows da esteira
-.github/esteira/scripts/ scripts da esteira (Node, zero dependências, com testes)
+.github/esteira/scripts/ scripts da esteira (Node, zero dependências, com testes); enviar-obra.mjs é o
+                         gancho que envia a branch, diagnostico.mjs lê o motivo da falha do Claude
 .github/actions/         ação que avisa no Telegram
-.github/CODEOWNERS       dono dos caminhos protegidos (vale com o ruleset do passo 4)
+.github/CODEOWNERS       você dono de todo arquivo (vale com o ruleset do passo 4)
+.github/dependabot.yml   PR semanal de atualização das actions fixadas por SHA
 .github/actionlint.yaml  ignora só o erro do `queue: max` no actionlint
 .claude/skills/          esteira-triar (PO), esteira-implementar, contrato-especialista
 .claude/agents/          ux, front-web, back-end, seguranca, arquiteto

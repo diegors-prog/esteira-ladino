@@ -38,11 +38,11 @@ jobs:
       pessoas_responder: ${{ steps.portao.outputs.pessoas_responder }}
     steps:
       # ref explícito: em pull_request_review_comment o checkout padrão é o merge do PR (código da branch).
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Autoriza (pessoa com "responder", PR da casa, anti-loop, main protegida)
@@ -72,8 +72,9 @@ jobs:
     outputs:
       claude: ${{ steps.claude.outcome }}
       sha_antes: ${{ steps.antes.outputs.sha }}
+      motivo: ${{ steps.isolamento.outputs.motivo }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
@@ -91,7 +92,7 @@ jobs:
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
 
       - name: Prepara o isolamento dos subprocessos (bubblewrap)
-        continue-on-error: true
+        id: isolamento
         run: |
           if command -v apt-get >/dev/null && command -v sudo >/dev/null; then
             for i in 1 2 3; do
@@ -103,13 +104,19 @@ jobs:
           if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && command -v sudo >/dev/null; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
+          # Obrigatório: o Claude roda aqui o código dos testes que escreve. Sem isolamento, não roda.
+          if ! bwrap --ro-bind / / --unshare-pid true; then
+            echo "motivo=o isolamento dos comandos do Claude (bubblewrap) não ficou pronto no runner; tente de novo" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "isolamento pronto: $(bwrap --version)"
 
       # O PR é aberto pelo github-actions[bot]: o action trata o autor como não confiável e nega npm/node.
       # Por isso o ajuste sobe sem teste local; a CI de push valida (e o corrigir-ci tenta uma vez).
       - name: Claude ajusta o PR (modo menção)
         id: claude
         timeout-minutes: 35
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           # Lida pelo gancho Stop (enviar-obra.mjs): no modo menção o action deixa a branch do PR com o mesmo nome.
           ESTEIRA_OBRA_BRANCH: ${{ needs.decidir.outputs.branch }}
@@ -148,12 +155,12 @@ jobs:
       # Mantém a credencial: este job não roda código da branch, e o fetch dela precisa disso em repo privado.
       - name: Baixa a esteira confiável (main)
         if: always()
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
       - if: always()
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -189,6 +196,7 @@ jobs:
           MOTIVO: >-
             ${{ (needs.ajustar.outputs.claude == 'failure' && 'o Claude falhou no ajuste (limite de uso, tempo esgotado ou erro na execução)')
             || (needs.ajustar.result == 'cancelled' && 'o ajuste foi cancelado ou passou do tempo')
+            || needs.ajustar.outputs.motivo
             || steps.caminhos.outputs.motivo
             || 'erro inesperado no ajuste' }}
         run: node .github/esteira/scripts/pausar.mjs "$PR" ajustar "$MOTIVO"
