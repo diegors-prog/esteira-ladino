@@ -128,13 +128,17 @@ no PR do mesmo jeito (mesmo commit). Branch fora desses padrões não tem CI, e 
 
 **Quem envia a branch:** o Claude só commita. Quando ele termina, um gancho do Claude Code (`Stop`, passado em
 `--settings` pelos workflows) roda `enviar-obra.mjs` e envia a branch com o token do app do Claude, ainda dentro do
-passo do action (que revoga o token no fim). Antes o envio era do Claude, e a permissão só aceitava o texto exato
+passo do action (que revoga o token no fim). O gancho roda de uma cópia em `$RUNNER_TEMP/esteira-gancho`, por caminho
+absoluto, feita antes do Claude a partir da `main`: o diretório da sessão acompanha os `cd` do Claude, e no ajuste o
+workspace vira a branch do PR. O resultado (enviada ou não, e por quê) fica no resumo da execução, na aba Summary do
+run. Antes o envio era do Claude, e a permissão só aceitava o texto exato
 `git push origin HEAD`: em 12/12/2026 duas obras terminaram "com sucesso" sem a branch chegar ao GitHub.
 
 **Quando o Claude falha**, a triagem diz o motivo na pausa (limite de uso com o horário em que libera, login
 recusado, instabilidade da API ou resposta fora do formato), lido do arquivo de execução do action, porque o log de
-repositório público esconde esse texto. Nas obras isso não é possível: o Claude roda código ali, então nada nosso
-roda no mesmo job depois dele. Se a triagem passou e a obra falhou logo de cara, quase sempre é limite de uso.
+repositório público esconde esse texto. Nas obras, nada nosso roda no mesmo job depois do Claude (ele roda código
+ali); quem registra o motivo é o gancho, no evento `StopFailure` (a vez acabou por erro da API), no resumo da execução
+(aba Summary do run, pelo link "Execução" da pausa).
 
 ## Filas: uma obra por vez
 
@@ -184,10 +188,15 @@ O repositório é público: qualquer pessoa pode abrir issue e comentar. Por iss
   (abrir PR, avisar, pausar) roda em outro job, com a `main` baixada de novo. Credenciais do Claude e do Actions
   saem do ambiente dos comandos que ele roda (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`), e esses comandos rodam isolados
   pelo bubblewrap: o isolamento é obrigatório (sem ele, a obra pausa) e o job `isolamento` da CI prova, a cada
-  push, que o runner aceita.
+  push, que o runner aceita. O isolamento esconde os outros processos e tira credenciais do ambiente, mas não protege
+  o disco: o gancho de envio e os passos finais das actions rodam fora dele e executam arquivos que o código dos
+  testes pode reescrever.
 - **O token do app do Claude tem escopo.** Todo passo do Claude passa `additional_permissions`: sem esse campo, o
-  action pede o token com todas as permissões da instalação, inclusive escrever workflows (um commit da obra
-  poderia trocar um workflow e ler os segredos no push). Com ele, só conteúdo, PRs, issues e leitura do Actions.
+  action pede o token com todas as permissões da instalação, inclusive escrever workflows. Com ele, só conteúdo,
+  PRs, issues e leitura do Actions. Limite honesto: isso restringe o token que o action entrega, não o que o job
+  consegue pedir. Os jobs de obra têm `id-token: write` (é por ele que o action troca o OIDC pelo token), então
+  código malicioso rodado pelos testes ainda poderia pedir um token com todas as permissões do app. A correção
+  definitiva é um GitHub App próprio só com Contents, sem `id-token: write` nos jobs de obra (é o próximo passo).
 - **Nenhuma action anda sozinha.** Toda action externa está fixada pelo SHA do commit (a imagem do actionlint, pelo
   digest), com a versão em comentário; o Dependabot abre o PR de atualização toda semana e ele só entra com a sua
   aprovação. Antes de aprovar uma troca do `claude-code-action`, leia o changelog: é ele quem recebe os tokens.
@@ -196,10 +205,13 @@ O repositório é público: qualquer pessoa pode abrir issue e comentar. Por iss
   o isolamento ficar opcional ou diferente entre os workflows.
 - **Segredo não sai.** Antes de publicar comentário, PR ou aviso com texto do Claude, a esteira procura formatos de
   token; se achar, não publica e pausa.
-- **Merge é sempre humano**, e o ruleset da `main` garante isso. Sem ruleset, as obras não rodam.
+- **Merge é sempre humano**, e o ruleset da `main` garante isso. Antes de acordar o Claude numa obra, a esteira
+  confere os parâmetros do ruleset (PR com 1 aprovação de code owner, aprovação velha descartada a cada push,
+  checks `testes` e `actionlint`, sem force push); faltou um, a obra não roda.
 - **O que ainda depende de você:** o Claude roda os testes que ele mesmo escreve, então uma injeção de prompt que
-  passe por tudo isso ainda pode rodar código no runner da obra (com acesso à rede). A revisão do diff antes do
-  merge é a última barreira, e trocar o `CLAUDE_CODE_OAUTH_TOKEN` de tempos em tempos limita o estrago.
+  passe por tudo isso ainda pode rodar código no runner da obra (com acesso à rede, ao OIDC do job e aos tokens). A
+  revisão do diff antes do merge é a última barreira, e trocar o `CLAUDE_CODE_OAUTH_TOKEN` de tempos em tempos
+  limita o estrago.
 - Nos workflows, texto de usuário nunca é interpolado dentro de scripts: passa por variável de ambiente. Os segredos
   ficam só nos segredos do GitHub.
 

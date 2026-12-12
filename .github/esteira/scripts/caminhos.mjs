@@ -1,12 +1,12 @@
 // Confere, pelo git (sem o teto de 300 arquivos da API de compare), se a branch de uma obra mexeu em caminho
 // protegido (CAMINHOS_PROTEGIDOS em lib.mjs). Roda em job SEM Claude, a partir da main.
-// Vale para as três obras: implementar (antes do PR), ajustar e corrigir-ci (depois do push do Claude).
+// Vale para as três obras: implementar (antes do PR), ajustar e corrigir-ci (depois do envio pelo gancho).
 //
 // CLI: node caminhos.mjs <base> <branch>   (env opcional SAIDA: saída estruturada do Claude, no implementar)
 //   saídas: proibidos (lista separada por vírgula; vazia = ok), motivo (quando falha)
-//   código de saída 1 quando há caminho protegido (fail-closed: o workflow pausa e avisa).
-//   Com SAIDA dizendo "nao_consegui", pausa ANTES de tudo, com o resumo do Claude: a resposta dele vem
-//   primeiro (em 12/12/2026 a conferência da branch falhou antes e o que o Claude disse se perdeu).
+//   código de saída 1 quando há caminho protegido ou quando o Claude disse "nao_consegui" (fail-closed: o
+//   workflow pausa e avisa). Ordem: caminho protegido primeiro (alerta de segurança nunca some), depois a
+//   resposta do Claude. Em 12/12/2026 a conferência falhava antes de ler o que o Claude disse e isso se perdia.
 
 import { execFileSync } from 'node:child_process';
 import {
@@ -21,6 +21,9 @@ import {
 
 /** Nome de branch aceito aqui: sem espaço, sem "..", sem começar com "-" (não vira opção do git). */
 export const REGEX_REF = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/;
+
+/** Onde o gancho de envio registra o resultado: o log de repositório público esconde a saída do Claude. */
+export const VER_RESUMO = 'veja o resumo da execução, na aba Summary';
 
 /** Saída de `git diff --name-only` → lista de caminhos (sem linhas vazias). */
 export function lerListaDeArquivos(texto) {
@@ -43,14 +46,29 @@ export function motivoNaoConseguiu(saidaTexto) {
   }
   if (saida?.status !== 'nao_consegui') return '';
   const resumo = typeof saida.resumo === 'string' ? umaLinha(saida.resumo) : '';
-  if (!resumo || acharSegredos(resumo).length) return 'o Claude disse que não conseguiu implementar (veja a execução)';
+  if (!resumo || acharSegredos(resumo).length) return `o Claude disse que não conseguiu implementar (${VER_RESUMO})`;
   return truncar(`o Claude não conseguiu implementar: ${resumo}`, 300);
 }
 
 /** Motivo público quando a branch da obra não chegou ao GitHub. */
 export function motivoBranchAusente(branch, saidaTexto) {
   return motivoNaoConseguiu(saidaTexto)
-    || truncar(`a branch ${branch} não chegou ao GitHub, nem pelo envio automático do fim da obra (veja o log da execução)`, 300);
+    || truncar(`a branch ${branch} não chegou ao GitHub, nem pelo envio automático do fim da obra (${VER_RESUMO})`, 300);
+}
+
+/**
+ * Decisão depois do diff: '' = pode seguir. Caminho protegido vence (com o resumo do Claude junto, se couber);
+ * senão, o "nao_consegui" do Claude.
+ */
+export function motivoDaConferencia({ branch, proibidos = [], saidaTexto }) {
+  const naoConseguiu = motivoNaoConseguiu(saidaTexto);
+  if (proibidos.length) {
+    const lista = `${proibidos.slice(0, 3).join(', ')}${proibidos.length > 3 ? ` (+${proibidos.length - 3})` : ''}`;
+    const motivo = `a branch ${branch} mexeu em caminho protegido: ${lista}`;
+    const junto = naoConseguiu ? `${motivo}; ${naoConseguiu}` : motivo;
+    return Array.from(junto).length <= 300 ? junto : truncar(motivo, 300);
+  }
+  return naoConseguiu;
 }
 
 function git(args) {
@@ -62,11 +80,6 @@ async function main() {
   const [base, branch] = process.argv.slice(2);
   if (!REGEX_REF.test(base ?? '') || !REGEX_REF.test(branch ?? '')) {
     throw new Error('uso: node caminhos.mjs <base> <branch> (nomes de branch válidos)');
-  }
-  const naoConseguiu = motivoNaoConseguiu(process.env.SAIDA);
-  if (naoConseguiu) {
-    escreverSaida('motivo', naoConseguiu);
-    throw new Error(naoConseguiu);
   }
   try {
     git(['fetch', '--no-tags', '--quiet', 'origin',
@@ -80,9 +93,9 @@ async function main() {
   const arquivos = lerListaDeArquivos(git(['diff', '--name-only', '--no-renames', `origin/${base}...origin/${branch}`, '--']));
   const proibidos = arquivosProibidos(arquivos);
   escreverSaida('proibidos', proibidos.join(','));
-  if (proibidos.length) {
-    const motivo = `a branch ${branch} mexeu em caminho protegido: ${proibidos.slice(0, 3).join(', ')}${proibidos.length > 3 ? ` (+${proibidos.length - 3})` : ''}`;
-    escreverSaida('motivo', truncar(motivo, 300));
+  const motivo = motivoDaConferencia({ branch, proibidos, saidaTexto: process.env.SAIDA });
+  if (motivo) {
+    escreverSaida('motivo', motivo);
     throw new Error(motivo);
   }
   console.log(`${arquivos.length} arquivo(s) alterado(s) em ${branch}; nenhum caminho protegido`);

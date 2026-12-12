@@ -106,8 +106,19 @@ describe('workflows: nas obras, quem envia a branch é o gancho', () => {
       const [passo] = passos(ler(nome), (l) => /uses:\s*anthropics\/claude-code-action@/.test(l));
       assert.ok(passo, 'passo do Claude não encontrado');
       const texto = passo.join('\n');
-      assert.match(texto, /ESTEIRA_OBRA_BRANCH:/, 'falta a branch da obra no env do passo');
-      assert.match(texto, /--settings '\{"hooks":\{"Stop":\[.*enviar-obra\.mjs/, 'falta o gancho Stop em --settings');
+      for (const variavel of ['ESTEIRA_OBRA_BRANCH:', 'ESTEIRA_OBRA_BASE:', "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1'"]) {
+        assert.ok(texto.includes(variavel), `falta ${variavel} no env do passo do Claude`);
+      }
+      // Caminho ABSOLUTO para a cópia feita antes do Claude: o diretório da sessão segue os "cd" dele.
+      const gancho = '"command":"node ${{ runner.temp }}/esteira-gancho/enviar-obra.mjs"';
+      for (const evento of ['Stop', 'StopFailure']) {
+        assert.ok(texto.includes(`"${evento}":[{"hooks":[{"type":"command",${gancho}`), `falta o gancho ${evento} por caminho absoluto`);
+      }
+      assert.doesNotMatch(texto, /"command":"node \.github/, 'o gancho não pode usar caminho relativo ao workspace');
+      const linhas = ler(nome).split('\n');
+      const iCopia = linhas.findIndex((l) => l.includes('- name: Copia o gancho de envio para fora do workspace'));
+      const iClaude = linhas.findIndex((l) => /uses:\s*anthropics\/claude-code-action@/.test(l));
+      assert.ok(iCopia >= 0 && iCopia < iClaude, 'a cópia do gancho tem de vir antes do passo do Claude');
       const permitidos = passo.find((l) => l.includes('--allowedTools')) ?? '';
       const negados = passo.find((l) => l.includes('--disallowedTools')) ?? '';
       assert.doesNotMatch(permitidos, /git push/, 'o Claude não pode ter permissão de push');

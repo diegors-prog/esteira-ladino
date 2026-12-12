@@ -1,11 +1,15 @@
-// Motivo legível de uma falha do Claude, lido do arquivo de execução do claude-code-action. O arquivo existe
-// mesmo quando o action falha; o log de repositório público esconde o texto da resposta. Em 12/12/2026 a
-// triagem falhou duas vezes com "did not return structured_output" e ninguém soube se era limite de uso,
-// login recusado ou instabilidade.
+// Motivo legível de uma falha do Claude, lido do arquivo de execução do claude-code-action. O arquivo guarda
+// TODAS as mensagens do SDK e é gravado mesmo quando o action falha; o log de repositório público esconde esse
+// texto. Em 12/12/2026 a triagem falhou duas vezes com "did not return structured_output" e ninguém soube se era
+// limite de uso, login recusado ou instabilidade.
 //
-// SÓ para jobs em que o Claude não roda código nem escreve arquivo (a triagem: leitura pura). Num job de obra
-// o Claude roda os testes que escreve, então nada nosso roda depois dele no mesmo job (o código poderia ter
-// sido trocado, e o job pode pedir token OIDC).
+// SÓ para jobs em que o Claude não roda código nem escreve arquivo (a triagem: leitura pura). Num job de obra o
+// Claude roda os testes que escreve, então nada nosso roda depois dele no mesmo job; lá o gancho de envio
+// (StopFailure) registra o tipo do erro no resumo da execução.
+//
+// Classificação, da fonte mais confiável para a menos: evento de limite rejeitado (traz o horário em que libera),
+// erro tipado da última resposta do Claude, status HTTP do erro e, só no fim, o texto. O que não der para
+// classificar devolve '': a pausa fica com o texto genérico do workflow.
 //
 // CLI: node diagnostico.mjs   (env EXECUCAO = arquivo; padrão $RUNNER_TEMP/claude-execution-output.json)
 //   saída: motivo (frase curta e segura para comentário público; vazia quando não há o que dizer)
@@ -13,78 +17,120 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ERROS_DA_API } from './enviar-obra.mjs';
 import { acharSegredos, ehExecucaoDireta, escreverSaida, rodarCli, truncar, umaLinha } from './lib.mjs';
 
 export const FUSO = 'America/Sao_Paulo';
 
-/** A última mensagem "result" do arquivo de execução (lista de mensagens do SDK), ou null. */
-export function lerResultado(texto) {
-  let mensagens;
+/** Lista de mensagens do arquivo de execução, ou null se não for uma lista. */
+export function lerMensagens(texto) {
+  let dados;
   try {
-    mensagens = JSON.parse(String(texto ?? ''));
+    dados = JSON.parse(String(texto ?? ''));
   } catch {
     return null;
   }
-  if (!Array.isArray(mensagens)) return null;
-  for (let i = mensagens.length - 1; i >= 0; i--) {
-    if (mensagens[i] && typeof mensagens[i] === 'object' && mensagens[i].type === 'result') return mensagens[i];
-  }
+  return Array.isArray(dados) ? dados.filter((m) => m && typeof m === 'object') : null;
+}
+
+/** A última mensagem "result", ou null. */
+export function lerResultado(mensagens) {
+  const lista = Array.isArray(mensagens) ? mensagens : lerMensagens(mensagens);
+  if (!lista) return null;
+  for (let i = lista.length - 1; i >= 0; i--) if (lista[i].type === 'result') return lista[i];
   return null;
 }
 
-/** "Claude AI usage limit reached|1797120000" → "18:40" (horário de Brasília), ou ''. */
-export function horaDoReset(texto, fuso = FUSO) {
-  const m = /\|(\d{10})(?!\d)/.exec(String(texto ?? ''));
-  if (!m) return '';
-  const quando = new Date(Number(m[1]) * 1000);
+/** Época (segundos ou milissegundos) → "18:40" no horário de Brasília, ou ''. */
+export function horaDe(epoca, fuso = FUSO) {
+  const n = Number(epoca);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  const quando = new Date(n > 1e12 ? n : n * 1000);
   if (Number.isNaN(quando.getTime())) return '';
   return quando.toLocaleTimeString('pt-BR', { timeZone: fuso, hour: '2-digit', minute: '2-digit' });
 }
 
-/** Frase segura sobre o resultado (vazia quando deu certo e veio a saída estruturada). */
-export function motivoDoResultado(res) {
-  if (!res || typeof res !== 'object') return 'o Claude não chegou a responder (sem resultado no arquivo de execução)';
-  const texto = typeof res.result === 'string' ? res.result : '';
-  const negadas = Array.isArray(res.permission_denials) ? res.permission_denials.length : 0;
+function limite(hora, creditos = false) {
+  const base = creditos ? 'a franquia da assinatura do Claude acabou' : ERROS_DA_API.rate_limit;
+  return hora ? `${base} (libera às ${hora}, horário de Brasília)` : base;
+}
+
+/** Frase segura sobre a execução (vazia quando deu certo ou quando não dá para dizer nada com segurança). */
+export function diagnosticar(mensagens) {
+  const lista = Array.isArray(mensagens) ? mensagens : [];
+  const res = lerResultado(lista);
+  if (res && res.subtype === 'success' && !res.is_error && res.structured_output !== undefined && res.structured_output !== null) {
+    return '';
+  }
+  const negadas = Array.isArray(res?.permission_denials) ? res.permission_denials.length : 0;
   const sufixo = negadas ? ` (${negadas} comando(s) recusado(s) pelas permissões)` : '';
-  if (res.subtype === 'error_max_turns') return `o Claude esgotou o limite de rodadas${sufixo}`;
-  if (res.is_error || String(res.subtype ?? '').startsWith('error')) {
-    if (/usage limit|limit reached|rate.?limit|\b429\b|quota/i.test(texto)) {
-      const hora = horaDoReset(texto);
-      return `o Claude atingiu o limite de uso da assinatura${hora ? ` (libera às ${hora}, horário de Brasília)` : ''}`;
-    }
-    if (/invalid.{0,12}(api.?key|bearer|token)|\b401\b|authentication|oauth|token.{0,20}(expired|revoked)|\/login|not logged in|unauthorized/i.test(texto)) {
-      return 'o login do Claude foi recusado: gere um token novo (claude setup-token) e troque o segredo CLAUDE_CODE_OAUTH_TOKEN';
-    }
-    if (/overloaded|\b5\d\d\b|api error|internal server error|econnreset|timed? ?out/i.test(texto)) {
-      return 'a API do Claude falhou por instabilidade; tente de novo daqui a pouco';
-    }
-    return `o Claude respondeu com erro${sufixo}`;
+
+  // 1. Evento de limite rejeitado: a fonte mais exata, e a única com o horário em que libera.
+  const rejeitado = [...lista].reverse().find((m) => m.type === 'rate_limit_event' && m.rate_limit_info?.status === 'rejected');
+  if (rejeitado) {
+    const info = rejeitado.rate_limit_info;
+    return limite(horaDe(info.resetsAt), info.errorCode === 'credits_required');
   }
-  if (res.structured_output === undefined || res.structured_output === null) {
-    return `o Claude terminou sem a resposta no formato pedido${sufixo}`;
+
+  // 2. Erro tipado da última resposta do Claude.
+  const comErro = [...lista].reverse().find((m) => m.type === 'assistant' && typeof m.error === 'string');
+  if (comErro) {
+    if (comErro.error === 'rate_limit') return limite('');
+    return ERROS_DA_API[comErro.error] ?? ERROS_DA_API.unknown;
   }
+
+  // 3. Status HTTP do erro que encerrou a conversa.
+  const status = Number(res?.api_error_status);
+  if (status === 429) return limite('');
+  if (status === 401 || status === 403) return ERROS_DA_API.authentication_failed;
+  if (status >= 500) return ERROS_DA_API.server_error;
+
+  // 4. Subtipos de erro do resultado.
+  if (res?.subtype === 'error_max_turns') return `o Claude esgotou o limite de rodadas${sufixo}`;
+  if (res?.subtype === 'error_max_structured_output_retries') return `o Claude terminou sem a resposta no formato pedido${sufixo}`;
+  if (res?.subtype === 'error_max_budget_usd') return 'a execução passou do orçamento definido';
+
+  // 5. Só então o texto (resultado e erros juntos).
+  const texto = [typeof res?.result === 'string' ? res.result : '', ...(Array.isArray(res?.errors) ? res.errors : [])].join(' ');
+  if (res && (res.is_error || String(res.subtype ?? '').startsWith('error'))) {
+    if (/not your usage limit/i.test(texto)) return ERROS_DA_API.server_error;
+    if (/hit your .{0,40}limit|usage limit|limit reached|5-hour limit|weekly limit/i.test(texto)) return limite('');
+    if (/invalid.{0,12}(api.?key|bearer|token)|authentication|oauth|token.{0,20}(expired|revoked)|\/login|not logged in|unauthorized/i.test(texto)) {
+      return ERROS_DA_API.authentication_failed;
+    }
+    if (/overloaded|internal server error|api error: 5\d\d|econnreset|timed? ?out/i.test(texto)) return ERROS_DA_API.server_error;
+    return '';
+  }
+
+  // 6. Terminou "bem", mas sem a saída estruturada que o workflow exige.
+  if (res && res.subtype === 'success') return `o Claude terminou sem a resposta no formato pedido${sufixo}`;
   return '';
 }
 
 /** Resumo para o log: só campos sem conteúdo livre, e o texto de erro apenas se não tiver cara de segredo. */
-export function resumoParaLog(res) {
+export function resumoParaLog(mensagens) {
+  const lista = Array.isArray(mensagens) ? mensagens : [];
+  const res = lerResultado(lista);
   if (!res) return 'sem mensagem de resultado no arquivo de execução';
-  const negadas = (Array.isArray(res.permission_denials) ? res.permission_denials : [])
-    .map((d) => d?.tool_name ?? '?');
+  const negadas = (Array.isArray(res.permission_denials) ? res.permission_denials : []).map((d) => d?.tool_name ?? '?');
   const partes = [`subtype=${res.subtype}`, `is_error=${Boolean(res.is_error)}`, `turnos=${res.num_turns ?? '?'}`];
+  if (res.api_error_status) partes.push(`http=${res.api_error_status}`);
+  const erroAssistente = [...lista].reverse().find((m) => m.type === 'assistant' && typeof m.error === 'string');
+  if (erroAssistente) partes.push(`erro_tipado=${erroAssistente.error}`);
+  if (lista.some((m) => m.type === 'rate_limit_event' && m.rate_limit_info?.status === 'rejected')) partes.push('limite=rejeitado');
   if (negadas.length) partes.push(`negadas=${negadas.join(',')}`);
-  if (res.is_error && typeof res.result === 'string' && acharSegredos(res.result).length === 0) {
-    partes.push(`erro="${truncar(umaLinha(res.result), 160)}"`);
+  const texto = [typeof res.result === 'string' ? res.result : '', ...(Array.isArray(res.errors) ? res.errors : [])].join(' ').trim();
+  if ((res.is_error || String(res.subtype).startsWith('error')) && texto && acharSegredos(texto).length === 0) {
+    partes.push(`erro="${truncar(umaLinha(texto), 160)}"`);
   }
   return partes.join(' ');
 }
 
 async function main() {
   const arquivo = process.env.EXECUCAO || join(process.env.RUNNER_TEMP || '/tmp', 'claude-execution-output.json');
-  const res = existsSync(arquivo) ? lerResultado(readFileSync(arquivo, 'utf8')) : null;
-  console.log(`[esteira] diagnóstico do Claude: ${resumoParaLog(res)}`);
-  escreverSaida('motivo', truncar(motivoDoResultado(res), 300));
+  const mensagens = existsSync(arquivo) ? (lerMensagens(readFileSync(arquivo, 'utf8')) ?? []) : [];
+  console.log(`[esteira] diagnóstico do Claude: ${resumoParaLog(mensagens)}`);
+  escreverSaida('motivo', truncar(diagnosticar(mensagens), 300));
 }
 
 if (ehExecucaoDireta(import.meta.url)) rodarCli(main);

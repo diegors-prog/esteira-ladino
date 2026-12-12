@@ -1,9 +1,10 @@
 // Fecha a obra: valida a saída do Claude (§9.2), confere que os commits chegaram ao GitHub,
 // abre o PR (§10), põe labels e leva a issue a esteira:pr-aberto.
 //
-// Estratégia de push (FATOS VERIFICADOS): o PRÓPRIO Claude faz `git push origin HEAD` dentro do action,
-// com o token do app do Claude — esse push dispara a CI (push em feature/** e fix/**). O token é revogado
-// no fim do action, então este script NÃO faz push: só confere pela API e abre o PR com o GITHUB_TOKEN.
+// Envio da branch: quem envia é o gancho Stop (enviar-obra.mjs), com o token do app do Claude, ainda dentro do
+// passo do action (o action revoga o token no fim do passo). Esse push dispara a CI (push em feature/** e fix/**).
+// Este script NÃO faz push: só confere pela API e abre o PR com o GITHUB_TOKEN. Até 12/12/2026 o envio era do
+// próprio Claude, e duas obras terminaram "com sucesso" sem a branch no GitHub.
 //
 // Roda num job SEM Claude, a partir da main (cópia confiável): a checagem de caminhos daqui não pode ter sido
 // trocada por um commit da obra.

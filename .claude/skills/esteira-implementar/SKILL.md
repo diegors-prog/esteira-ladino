@@ -16,7 +16,7 @@ Se algum valor não estiver aí, procure no texto do pedido que te chamou:
 - `contexto`: caminho do markdown com a issue (título, corpo com a proposta aprovada, labels e comentários).
 - `issue`: número da issue (`#n` nos commits).
 - `branch`: branch já criada pelo workflow a partir da `main` atualizada. Você já está nela.
-- Instrução de push: o pedido diz se você deve fazer push e com qual comando. Siga exatamente.
+- Push: você não faz. A esteira envia a branch sozinha quando você termina, e só vai o que estiver commitado.
 
 ## Regras que nada muda
 
@@ -62,9 +62,8 @@ Se algum valor não estiver aí, procure no texto do pedido que te chamou:
    se for grande). Aplique as recomendações que cabem no escopo; se ele `bloquear` e você não conseguir resolver,
    use `parcial` e explique em `pendencias`.
 8. **Rode `npm test` uma última vez** depois do último commit. O resultado dessa rodada é o que vai em `testes`.
-9. **Push:** só se o pedido mandar, e exatamente com o comando que ele der (normalmente `git push origin HEAD`), uma
-   vez, no fim, depois dos commits. Se o pedido não falar de push, não faça: o workflow cuida. Se o push falhar, não
-   tente outra forma; registre em `pendencias`.
+9. **Push: não faça.** A esteira envia a branch quando você termina, e só vai o que estiver commitado: commite tudo
+   antes do último `npm test`. Qualquer `git push` é negado de propósito; não tente outra forma.
 10. **Devolva** a saída estruturada.
 
 ## Status honesto

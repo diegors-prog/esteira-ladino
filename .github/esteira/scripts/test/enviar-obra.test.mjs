@@ -1,10 +1,14 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { classificarErroPush, enviarObra } from '../enviar-obra.mjs';
+import { fileURLToPath } from 'node:url';
+import { ERROS_DA_API, REGEX_REF, classificarErroPush, enviarObra, linhaDoResumo } from '../enviar-obra.mjs';
+import { REGEX_REF as REGEX_REF_CAMINHOS } from '../caminhos.mjs';
+
+const SCRIPT = fileURLToPath(new URL('../enviar-obra.mjs', import.meta.url));
 
 const IDENTIDADE = ['-c', 'user.name=Teste', '-c', 'user.email=teste@exemplo.invalid', '-c', 'commit.gpgsign=false'];
 
@@ -129,5 +133,85 @@ describe('enviar-obra: falha do git vira frase segura', () => {
     assert.match(classificarErroPush('fatal: unable to access: Could not resolve host: github.com'), /sem conexão/);
     assert.equal(classificarErroPush('algo estranho'), 'o envio da branch falhou');
     assert.equal(classificarErroPush(undefined), 'o envio da branch falhou');
+  });
+});
+
+describe('enviar-obra: o gancho de verdade (stdin, cwd, resumo)', () => {
+  let raiz;
+  before(() => { raiz = mkdtempSync(join(tmpdir(), 'esteira-gancho-')); });
+  after(() => { rmSync(raiz, { recursive: true, force: true }); });
+
+  let execucoes = 0;
+  function rodarGancho({ repo, branch, cwd, evento = 'Stop', erro, base = 'main' }) {
+    execucoes += 1;
+    const resumo = join(raiz, `resumo-${execucoes}.md`);
+    writeFileSync(resumo, '');
+    const env = { ...process.env, ESTEIRA_OBRA_BRANCH: branch, ESTEIRA_OBRA_BASE: base, CLAUDE_PROJECT_DIR: repo,
+      GITHUB_STEP_SUMMARY: resumo };
+    delete env.GITHUB_WORKSPACE;
+    const entrada = JSON.stringify({ hook_event_name: evento, ...(erro ? { error: erro } : {}) });
+    execFileSync(process.execPath, [SCRIPT], { cwd, env, input: entrada, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
+    return readFileSync(resumo, 'utf8');
+  }
+
+  it('envia a branch mesmo com a sessão parada numa subpasta (o "cd test" que quebrava o caminho relativo)', () => {
+    const { repo, git, gitRemoto, branch } = montar(raiz, 'subpasta');
+    mkdirSync(join(repo, 'test'));
+    commitar(git, repo, 'test/x.txt', 'x\n');
+    const resumo = rodarGancho({ repo, branch, cwd: join(repo, 'test') });
+    assert.equal(topoRemoto(gitRemoto, branch), git(['rev-parse', 'HEAD']));
+    assert.match(resumo, /foi enviada ao GitHub/);
+  });
+
+  it('conta o que ficou sem commit, sem listar nomes', () => {
+    const { repo, git, branch } = montar(raiz, 'pendente');
+    commitar(git, repo, 'b.txt', 'b\n');
+    writeFileSync(join(repo, 'nao-commitado-segredo.txt'), 'x\n');
+    const resumo = rodarGancho({ repo, branch, cwd: repo });
+    assert.match(resumo, /1 arquivo\(s\) ficaram sem commit/);
+    assert.doesNotMatch(resumo, /nao-commitado-segredo/);
+  });
+
+  it('StopFailure não envia e registra o tipo do erro', () => {
+    const { repo, git, gitRemoto, branch } = montar(raiz, 'falha-api');
+    commitar(git, repo, 'c.txt', 'c\n');
+    const resumo = rodarGancho({ repo, branch, cwd: repo, evento: 'StopFailure', erro: 'rate_limit' });
+    assert.equal(topoRemoto(gitRemoto, branch), '');
+    assert.match(resumo, /limite de uso da assinatura/);
+    assert.match(resumo, /não foi enviada/);
+  });
+
+  it('sem ESTEIRA_OBRA_BRANCH não faz nada e não quebra', () => {
+    const env = { ...process.env, ESTEIRA_OBRA_BRANCH: '' };
+    execFileSync(process.execPath, [SCRIPT], { cwd: raiz, env, input: '{}', stdio: ['pipe', 'pipe', 'pipe'] });
+  });
+});
+
+describe('enviar-obra: textos e regras', () => {
+  it('a regra de nome de branch é a mesma de caminhos.mjs', () => {
+    assert.equal(REGEX_REF.source, REGEX_REF_CAMINHOS.source);
+  });
+  it('erro de rede numa branch com 401 no nome não vira "credencial"', () => {
+    const gitFn = (args) => {
+      if (args[0] === 'rev-parse') return 'feature/401-algo';
+      const erro = new Error('Command failed: git push --quiet origin HEAD:refs/heads/feature/401-algo');
+      erro.stderr = "fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host: github.com";
+      throw erro;
+    };
+    const r = enviarObra({ branch: 'feature/401-algo', gitFn });
+    assert.equal(r.status, 'falhou');
+    assert.match(r.motivo, /sem conexão/);
+  });
+  it('todo tipo de erro que o Claude Code informa tem frase', () => {
+    for (const tipo of ['rate_limit', 'authentication_failed', 'oauth_org_not_allowed', 'account_on_hold', 'billing_error',
+      'invalid_request', 'model_not_found', 'server_error', 'max_output_tokens', 'cloud_credential_error', 'unknown', 'overloaded']) {
+      assert.ok(ERROS_DA_API[tipo], tipo);
+    }
+    assert.match(linhaDoResumo({ evento: 'StopFailure', erro: 'tipo-novo', branch: 'b' }), /erro desconhecido/);
+  });
+  it('resumo do Stop: enviado ou não, com o motivo', () => {
+    assert.match(linhaDoResumo({ evento: 'Stop', branch: 'b', resultado: { status: 'enviado' } }), /foi enviada/);
+    assert.match(linhaDoResumo({ evento: 'Stop', branch: 'b', resultado: { status: 'falhou', motivo: 'o runner ficou sem conexão com o GitHub' } }),
+      /NÃO foi enviada: o runner ficou sem conexão/);
   });
 });

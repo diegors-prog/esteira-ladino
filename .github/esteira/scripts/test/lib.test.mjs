@@ -292,9 +292,37 @@ describe('acharSegredos', () => {
 });
 
 describe('regrasFaltandoNaMain', () => {
-  it('exige PR obrigatório e bloqueio de force push', () => {
-    assert.deepEqual(regrasFaltandoNaMain([{ type: 'pull_request' }, { type: 'non_fast_forward' }, { type: 'deletion' }]), []);
-    assert.deepEqual(regrasFaltandoNaMain([{ type: 'deletion' }]), ['pull_request', 'non_fast_forward']);
-    assert.deepEqual(regrasFaltandoNaMain(null), ['pull_request', 'non_fast_forward']);
+  // Resposta real de GET /rules/branches/main do esteira-ladino em 12/12/2026 (ruleset final).
+  const COMPLETO = [
+    { type: 'deletion' },
+    { type: 'non_fast_forward' },
+    { type: 'pull_request', parameters: { required_approving_review_count: 1, require_code_owner_review: true,
+      dismiss_stale_reviews_on_push: true, require_last_push_approval: false } },
+    { type: 'required_status_checks', parameters: { strict_required_status_checks_policy: false,
+      required_status_checks: [{ context: 'actionlint', integration_id: 15368 }, { context: 'testes', integration_id: 15368 }] } },
+  ];
+  const trocar = (tipo, parametros) => COMPLETO.map((r) => (r.type === tipo ? { ...r, parameters: { ...r.parameters, ...parametros } } : r));
+
+  it('o ruleset final passa', () => {
+    assert.deepEqual(regrasFaltandoNaMain(COMPLETO), []);
+  });
+  it('sem PR obrigatório ou sem bloqueio de force push, não passa', () => {
+    assert.deepEqual(regrasFaltandoNaMain(COMPLETO.filter((r) => r.type !== 'non_fast_forward')), ['non_fast_forward']);
+    assert.ok(regrasFaltandoNaMain(COMPLETO.filter((r) => r.type !== 'pull_request')).includes('pull_request'));
+  });
+  it('0 aprovações, sem Code Owners ou sem descartar aprovação velha, não passa', () => {
+    assert.deepEqual(regrasFaltandoNaMain(trocar('pull_request', { required_approving_review_count: 0 })), ['pelo menos 1 aprovação no PR']);
+    assert.deepEqual(regrasFaltandoNaMain(trocar('pull_request', { require_code_owner_review: false })), ['revisão de Code Owners']);
+    assert.deepEqual(regrasFaltandoNaMain(trocar('pull_request', { dismiss_stale_reviews_on_push: false })), ['descartar aprovação velha a cada push']);
+  });
+  it('sem os checks testes e actionlint, não passa', () => {
+    assert.deepEqual(regrasFaltandoNaMain(COMPLETO.filter((r) => r.type !== 'required_status_checks')),
+      ['check obrigatório testes', 'check obrigatório actionlint']);
+    assert.deepEqual(regrasFaltandoNaMain(trocar('required_status_checks', { required_status_checks: [{ context: 'testes' }] })),
+      ['check obrigatório actionlint']);
+  });
+  it('resposta vazia ou estranha falha fechado', () => {
+    assert.ok(regrasFaltandoNaMain(null).length >= 4);
+    assert.ok(regrasFaltandoNaMain([null, 'x', { type: 'pull_request' }]).includes('pelo menos 1 aprovação no PR'));
   });
 });

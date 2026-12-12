@@ -9,6 +9,7 @@ import {
   inteiroPositivo,
   linhaDoPR,
   rodarCli,
+  urlRun,
 } from './lib.mjs';
 import { avisoAjuste } from './mensagens.mjs';
 
@@ -25,7 +26,7 @@ async function main() {
   const mudou = topoMudou(process.env.SHA_ANTES, dados.head?.sha);
   console.log(`PR #${pr}: ${mudou ? 'commit novo' : 'sem commit novo'}`);
   escreverSaida('mudou', mudou ? 'true' : 'false');
-  escreverSaida('aviso', avisoAjuste({ linha, pr, urlPR: dados.html_url, mudou }));
+  escreverSaida('aviso', avisoAjuste({ linha, pr, urlPR: dados.html_url, mudou, runUrl: urlRun() }));
 }
 
 if (ehExecucaoDireta(import.meta.url)) rodarCli(main);
