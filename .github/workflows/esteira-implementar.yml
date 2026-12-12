@@ -1,0 +1,306 @@
+name: Esteira · implementar
+
+# "aprovado" de quem pode aprovar (issue em esteira:proposta) → o Claude implementa numa branch nova
+# a partir da main atualizada e a esteira abre o PR. Revisão e merge são sempre humanos.
+# Uma obra por vez no repositório inteiro (fila esteira-obra).
+#
+# Push e CI: o próprio Claude faz `git push origin HEAD` com o token do app do Claude (esse push dispara
+# a CI de push em feature/** e fix/**). O action revoga esse token ao terminar, por isso o PR é aberto
+# depois pela API com o GITHUB_TOKEN; o check da CI de push aparece no PR (mesmo commit).
+#
+# Dois jobs de propósito: o Claude edita e roda testes (código arbitrário) no job "implementar". Nada do que
+# vem depois dele roda naquele runner: o job "concluir" (sem Claude) baixa a main de novo, confere os caminhos
+# pelo git, abre o PR, avisa e pausa. Assim um commit da obra não troca o script nem a action que o checa.
+
+on:
+  issue_comment:
+    types: [created]
+  issues:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Número da issue
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  # Issue fechou → libera as bloqueadas cujas dependências fecharam todas. Sem Claude, sem fila.
+  desbloquear:
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      actions: write # workflow_dispatch do esteira-implementar
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Desbloqueia dependentes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FECHADA: ${{ github.event.issue.number }}
+        run: node .github/esteira/scripts/desbloquear.mjs "$FECHADA"
+
+  decidir:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
+        github.event.comment.user.type != 'Bot' && !contains(github.event.comment.body, '<!-- esteira:bot'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      rodar: ${{ steps.portao.outputs.rodar }}
+      issue: ${{ steps.portao.outputs.issue }}
+      linha: ${{ steps.portao.outputs.linha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Autoriza (pessoa com "aprovar", estado, anti-loop, main protegida)
+        id: portao
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/esteira/scripts/autorizar.mjs implementar
+
+  implementar:
+    needs: decidir
+    if: needs.decidir.outputs.rodar == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: esteira-obra
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read # quem faz push é o app do Claude, não o GITHUB_TOKEN
+      issues: write
+      id-token: write # troca OIDC pelo token do app do Claude
+    env:
+      # Tira credenciais (OAuth do Claude, OIDC do Actions) do ambiente dos subprocessos que o Claude abrir
+      # (npm test, node --test). Tokens do GitHub ficam: o git push do Claude precisa deles.
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+    outputs:
+      rodar: ${{ steps.portao.outputs.rodar }}
+      issue: ${{ steps.portao.outputs.issue }}
+      linha: ${{ steps.portao.outputs.linha }}
+      seguir: ${{ steps.obra.outputs.seguir }}
+      branch: ${{ steps.obra.outputs.branch }}
+      base: ${{ steps.obra.outputs.base }}
+      motivo: ${{ steps.contexto.outputs.motivo }}
+      claude: ${{ steps.claude.outcome }}
+      saida: ${{ steps.claude.outputs.structured_output }}
+    steps:
+      # fetch-depth 0 traz todas as branches já atualizadas (o job só começa depois da fila).
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # Na fila outro run pode ter andado (ex.: dois "aprovado"): decide de novo com dados frescos.
+      - name: Confere de novo depois da fila
+        id: portao
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/esteira/scripts/autorizar.mjs implementar
+
+      - name: Garante os labels
+        if: steps.portao.outputs.rodar == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/esteira/scripts/labels.mjs
+
+      # Confere também que a proposta no corpo é a que o PO escreveu (hash no comentário do bot).
+      - name: Prepara a obra (proposta, tamanho, dependências, branch)
+        id: obra
+        if: steps.portao.outputs.rodar == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ISSUE: ${{ steps.portao.outputs.issue }}
+        run: node .github/esteira/scripts/preparar-obra.mjs "$ISSUE"
+
+      # Ainda antes do Claude: o workspace é a main recém-baixada.
+      - name: Avisa (grande, bloqueada, alerta ou comecei)
+        if: steps.portao.outputs.rodar == 'true' && steps.obra.outputs.aviso != ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: ${{ steps.obra.outputs.aviso }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      - name: Cria a branch a partir da base atualizada
+        if: steps.obra.outputs.seguir == 'true'
+        env:
+          BRANCH: ${{ steps.obra.outputs.branch }}
+          BASE: ${{ steps.obra.outputs.base }}
+        run: |
+          git switch -c "$BRANCH" "origin/$BASE"
+          echo '.esteira/saida/' >> .git/info/exclude
+
+      - name: Monta o contexto da issue
+        id: contexto
+        if: steps.obra.outputs.seguir == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ISSUE: ${{ steps.portao.outputs.issue }}
+          PROPOSTA_HASH: ${{ steps.obra.outputs.hash }}
+        run: node .github/esteira/scripts/contexto-issue.mjs "$ISSUE" .esteira/saida/issue.md
+
+      - name: Lê o schema da saída
+        id: schema
+        if: steps.obra.outputs.seguir == 'true'
+        run: node .github/esteira/scripts/schemas.mjs implementacao
+
+      # Mesmos comandos que o claude-code-action usa quando liga o isolamento sozinho (allowed_non_write_users).
+      - name: Prepara o isolamento dos subprocessos (bubblewrap)
+        if: steps.obra.outputs.seguir == 'true'
+        continue-on-error: true
+        run: |
+          if command -v apt-get >/dev/null && command -v sudo >/dev/null; then
+            for i in 1 2 3; do
+              sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat && break
+              echo "apt-get attempt $i failed, retrying..."
+              sleep 5
+            done
+          fi
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && command -v sudo >/dev/null; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      # Permissões: comandos git em forma FECHADA (git log/diff/show com curinga aceitam --output=<arquivo>),
+      # Read sem .git, /proc, arquivos de credencial da home e $RUNNER_TEMP (não a home inteira: o workspace mora nela), e nenhuma edição em caminho protegido.
+      # timeout no PASSO (menor que o do job): estourou, o passo falha e o job "concluir" pausa a issue.
+      - name: Claude implementa
+        id: claude
+        if: steps.obra.outputs.seguir == 'true'
+        timeout-minutes: 45
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Disparo interno (desbloquear) vem do github-actions[bot]; o action exige que bot esteja na lista.
+          allowed_bots: github-actions[bot]
+          prompt: |
+            Use a skill esteira-implementar para implementar a issue #${{ steps.portao.outputs.issue }} deste repositório.
+            Contexto da issue (pedido, proposta aprovada e conversa): .esteira/saida/issue.md
+            Você já está na branch `${{ steps.obra.outputs.branch }}`, criada a partir da `${{ steps.obra.outputs.base }}` atualizada. Não troque de branch.
+            Faça commits pequenos nela e termine com `git push origin HEAD` (sem push o trabalho se perde).
+            Termine com a saída estruturada pedida.
+          claude_args: |
+            --model opus
+            --max-turns 80
+            --permission-mode acceptEdits
+            --append-system-prompt "Responda em português do Brasil. Nunca faça merge, rebase, force push nem push na main."
+            --allowedTools "Read(./**),Glob,Grep,Edit(./src/**),Edit(./public/**),Edit(./test/**),Edit(./README.md),Skill,Task,Agent,Bash(git status),Bash(git status --short),Bash(git diff),Bash(git diff --stat),Bash(git diff --cached),Bash(git diff origin/main...HEAD),Bash(git diff --stat origin/main...HEAD),Bash(git log --oneline -20),Bash(git log --oneline origin/main..HEAD),Bash(git show --stat HEAD),Bash(git add *),Bash(git commit *),Bash(git push origin HEAD),Bash(npm test),Bash(node --test *)"
+            --disallowedTools "WebFetch,WebSearch,Edit(./.github/**),Edit(./.claude/**),Edit(./.esteira/**),Edit(./CLAUDE.md),Edit(./package.json),Edit(./.gitignore),Edit(./.mcp.json),Edit(./.git/**),Read(./.git/**),Read(//proc/**),Read(~/.claude/**),Read(~/.claude.json),Read(~/.config/**),Read(~/.ssh/**),Read(~/.gitconfig),Read(~/.git-credentials),Read(~/.npmrc),Read(~/.docker/**),Read(//home/runner/work/_temp/**),Read(./.env),Read(./.env.*),Bash(git *--output*),Bash(git push --force *),Bash(git push -f *),Bash(git push origin main *),Bash(git rebase *),Bash(git reset --hard *),Bash(git merge *),Bash(gh *),Bash(curl *),Bash(wget *)"
+            --json-schema '${{ steps.schema.outputs.json }}'
+
+  # Sem Claude e com a main baixada de novo: tudo o que roda aqui é código confiável.
+  concluir:
+    needs: [decidir, implementar]
+    if: >-
+      always() &&
+      needs.decidir.outputs.rodar == 'true' &&
+      needs.implementar.result != 'skipped' &&
+      needs.implementar.outputs.rodar != 'false' &&
+      (needs.implementar.result != 'success' || needs.implementar.outputs.seguir == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      actions: read # confere se a CI do push já falhou antes de o PR abrir
+    env:
+      ISSUE: ${{ needs.implementar.outputs.issue || needs.decidir.outputs.issue }}
+      LINHA: ${{ needs.implementar.outputs.linha || needs.decidir.outputs.linha }}
+      BRANCH: ${{ needs.implementar.outputs.branch }}
+      BASE: ${{ needs.implementar.outputs.base }}
+    # Todo passo tem always() explícito: o job roda mesmo com o "implementar" falho, e cada passo decide
+    # pelo resultado real (needs.*.result e steps.*.outcome), sem o success() implícito.
+    steps:
+      # Checkout padrão = o commit de onde este workflow veio (main). Mantém a credencial: este job não roda
+      # código da obra, e o fetch da branch precisa dela em repositório privado.
+      - name: Baixa a esteira confiável (main)
+        if: always()
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - if: always()
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Confere os caminhos da obra (git diff, sem teto de arquivos)
+        id: caminhos
+        if: always() && needs.implementar.result == 'success' && needs.implementar.outputs.seguir == 'true'
+        run: node .github/esteira/scripts/caminhos.mjs "$BASE" "$BRANCH"
+
+      - name: Abre o PR
+        id: pr
+        if: always() && steps.caminhos.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SAIDA: ${{ needs.implementar.outputs.saida }}
+        run: node .github/esteira/scripts/abrir-pr.mjs
+
+      - name: Avisa o PR
+        if: always() && steps.pr.outcome == 'success' && steps.pr.outputs.aviso != ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: ${{ steps.pr.outputs.aviso }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      # ---- qualquer caminho que não terminou em PR aberto (falha, cancelamento, tempo esgotado,
+      # "nao_consegui", caminho protegido): pausa a issue com o motivo e avisa (um aviso só) ----
+      - name: Pausa a issue
+        id: pausar
+        if: always() && steps.pr.outcome != 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MOTIVO: >-
+            ${{ (needs.implementar.outputs.claude == 'failure' && 'o Claude falhou (limite de uso, tempo esgotado ou erro na execução)')
+            || (needs.implementar.result == 'cancelled' && 'a implementação foi cancelada ou passou do tempo')
+            || needs.implementar.outputs.motivo
+            || steps.caminhos.outputs.motivo
+            || steps.pr.outputs.motivo
+            || 'erro inesperado na implementação' }}
+        run: node .github/esteira/scripts/pausar.mjs "$ISSUE" implementar "$MOTIVO"
+
+      - name: Avisa a pausa
+        if: always() && steps.pr.outcome != 'success' && steps.pausar.outputs.aviso != ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: ${{ steps.pausar.outputs.aviso }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      - name: Avisa que nem a pausa deu certo
+        if: always() && steps.pr.outcome != 'success' && steps.pausar.outputs.aviso == ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: |-
+            ${{ env.LINHA }}
+            A implementação falhou e não consegui registrar a pausa na issue. Veja: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}

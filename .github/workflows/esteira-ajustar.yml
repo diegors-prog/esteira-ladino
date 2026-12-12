@@ -1,0 +1,210 @@
+name: Esteira · ajustar
+
+# "@claude ..." num PR de branch feature/ ou fix/ (de quem pode responder) → o Claude ajusta a mesma branch.
+# Usa o modo de menção do claude-code-action (comentário de progresso no PR). Fila esteira-obra.
+#
+# Repositório público: só os comentários das pessoas com "responder" na config entram no prompt
+# (include_comments_by_actor). Comentário de estranho no PR nunca chega ao Claude.
+# Dois jobs: o do Claude não roda nada da esteira depois dele; o "concluir" (sem Claude) baixa a main,
+# confere os caminhos da branch, avisa e registra a pausa.
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  decidir:
+    if: >-
+      contains(github.event.comment.body, '@claude') &&
+      github.event.comment.user.type != 'Bot' &&
+      !contains(github.event.comment.body, '<!-- esteira:bot') &&
+      (github.event_name == 'pull_request_review_comment' || github.event.issue.pull_request)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      rodar: ${{ steps.portao.outputs.rodar }}
+      pr: ${{ steps.portao.outputs.pr }}
+      branch: ${{ steps.portao.outputs.branch }}
+      base: ${{ steps.portao.outputs.base }}
+      linha: ${{ steps.portao.outputs.linha }}
+      pessoas_responder: ${{ steps.portao.outputs.pessoas_responder }}
+    steps:
+      # ref explícito: em pull_request_review_comment o checkout padrão é o merge do PR (código da branch).
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Autoriza (pessoa com "responder", PR da casa, anti-loop, main protegida)
+        id: portao
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/esteira/scripts/autorizar.mjs ajustar
+
+  ajustar:
+    needs: decidir
+    # Sem a lista de pessoas o filtro de comentários ficaria vazio (= todos entram): não roda.
+    if: needs.decidir.outputs.rodar == 'true' && needs.decidir.outputs.pessoas_responder != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: esteira-obra
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read # quem faz push é o app do Claude
+      issues: write
+      pull-requests: write
+      id-token: write # troca OIDC pelo token do app do Claude
+      actions: read
+    env:
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+    outputs:
+      claude: ${{ steps.claude.outcome }}
+      sha_antes: ${{ steps.antes.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Topo da branch antes do Claude: o "concluir" só diz "Ajustei" se houver commit novo.
+      # Falhou a leitura → sha vazio → o aviso sai como "sem commit novo" (fail-closed).
+      - name: Grava o topo do PR antes do ajuste
+        id: antes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.decidir.outputs.pr }}
+        run: |
+          sha=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq .head.sha 2>/dev/null || true)
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepara o isolamento dos subprocessos (bubblewrap)
+        continue-on-error: true
+        run: |
+          if command -v apt-get >/dev/null && command -v sudo >/dev/null; then
+            for i in 1 2 3; do
+              sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat && break
+              echo "apt-get attempt $i failed, retrying..."
+              sleep 5
+            done
+          fi
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && command -v sudo >/dev/null; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      # O PR é aberto pelo github-actions[bot]: o action trata o autor como não confiável e nega npm/node.
+      # Por isso o ajuste sobe sem teste local; a CI de push valida (e o corrigir-ci tenta uma vez).
+      - name: Claude ajusta o PR (modo menção)
+        id: claude
+        timeout-minutes: 35
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          trigger_phrase: '@claude'
+          include_comments_by_actor: ${{ needs.decidir.outputs.pessoas_responder }}
+          exclude_comments_by_actor: '*[bot]'
+          additional_permissions: |
+            actions: read
+          claude_args: |
+            --model opus
+            --max-turns 60
+            --permission-mode acceptEdits
+            --append-system-prompt "Responda em português do Brasil. Siga o CLAUDE.md. Trabalhe só na branch deste PR: commits pequenos e, no fim, git push origin HEAD. Nunca faça merge, rebase, force push nem push na main. Neste modo você não consegue rodar os testes (npm e node são negados): não diga que rodou; a CI de push valida o seu commit. Não mexa em caminho protegido (.github, .claude, .esteira, CLAUDE.md, package.json)."
+            --allowedTools "Read(./**),Glob,Grep,Edit(./src/**),Edit(./public/**),Edit(./test/**),Edit(./README.md),Skill,Task,Agent,Bash(git status),Bash(git status --short),Bash(git diff),Bash(git diff --stat),Bash(git diff --cached),Bash(git diff origin/main...HEAD),Bash(git diff --stat origin/main...HEAD),Bash(git log --oneline -20),Bash(git log --oneline origin/main..HEAD),Bash(git show --stat HEAD),Bash(git add *),Bash(git commit *),Bash(git push origin HEAD)"
+            --disallowedTools "WebFetch,WebSearch,Edit(./.github/**),Edit(./.claude/**),Edit(./.esteira/**),Edit(./CLAUDE.md),Edit(./package.json),Edit(./.gitignore),Edit(./.mcp.json),Edit(./.git/**),Read(./.git/**),Read(//proc/**),Read(~/.claude/**),Read(~/.claude.json),Read(~/.config/**),Read(~/.ssh/**),Read(~/.gitconfig),Read(~/.git-credentials),Read(~/.npmrc),Read(~/.docker/**),Read(//home/runner/work/_temp/**),Read(./.env),Read(./.env.*),Bash(git *--output*),Bash(git push --force *),Bash(git push -f *),Bash(git push origin main *),Bash(git rebase *),Bash(git reset --hard *),Bash(git merge *),Bash(curl *),Bash(wget *)"
+
+  # Sem Claude e com a main baixada de novo.
+  concluir:
+    needs: [decidir, ajustar]
+    if: always() && needs.decidir.outputs.rodar == 'true' && needs.ajustar.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    env:
+      PR: ${{ needs.decidir.outputs.pr }}
+      BRANCH: ${{ needs.decidir.outputs.branch }}
+      BASE: ${{ needs.decidir.outputs.base }}
+      LINHA: ${{ needs.decidir.outputs.linha }}
+    steps:
+      # Mantém a credencial: este job não roda código da branch, e o fetch dela precisa disso em repo privado.
+      - name: Baixa a esteira confiável (main)
+        if: always()
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - if: always()
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # Os pushes do ajuste não passam pelo abrir-pr: a conferência de caminhos é aqui.
+      - name: Confere os caminhos da branch
+        id: caminhos
+        if: always() && needs.ajustar.result == 'success'
+        run: node .github/esteira/scripts/caminhos.mjs "$BASE" "$BRANCH"
+
+      - name: Monta o aviso (ajustei ou só respondi)
+        id: ajuste
+        if: always() && steps.caminhos.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SHA_ANTES: ${{ needs.ajustar.outputs.sha_antes }}
+        run: node .github/esteira/scripts/ajuste.mjs
+
+      - name: Avisa no Telegram
+        if: always() && steps.ajuste.outcome == 'success' && steps.ajuste.outputs.aviso != ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: ${{ steps.ajuste.outputs.aviso }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      # ---- falha: comentário de pausa no PR + aviso (a issue segue em esteira:pr-aberto) ----
+      - name: Registra a pausa no PR
+        id: pausar
+        if: always() && steps.ajuste.outcome != 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MOTIVO: >-
+            ${{ (needs.ajustar.outputs.claude == 'failure' && 'o Claude falhou no ajuste (limite de uso, tempo esgotado ou erro na execução)')
+            || (needs.ajustar.result == 'cancelled' && 'o ajuste foi cancelado ou passou do tempo')
+            || steps.caminhos.outputs.motivo
+            || 'erro inesperado no ajuste' }}
+        run: node .github/esteira/scripts/pausar.mjs "$PR" ajustar "$MOTIVO"
+
+      - name: Avisa a pausa
+        if: always() && steps.ajuste.outcome != 'success' && steps.pausar.outputs.aviso != ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: ${{ steps.pausar.outputs.aviso }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      - name: Avisa que nem a pausa deu certo
+        if: always() && steps.ajuste.outcome != 'success' && steps.pausar.outputs.aviso == ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: |-
+            ${{ env.LINHA }}
+            O ajuste do PR #${{ env.PR }} falhou. Veja: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}

@@ -1,0 +1,60 @@
+name: CI
+
+# Roda nos PRs e em todo push de main, feature/** e fix/**.
+# O push nas branches da esteira é o caminho garantido: PR aberto com GITHUB_TOKEN
+# nasce com o run esperando aprovação, mas o push da branch roda sozinho.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "feature/**"
+      - "fix/**"
+  workflow_dispatch:
+
+# Um push novo na mesma ref cancela o run antigo: só o último commit importa.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Baixa o código
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Instala o Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      # Zero dependências: não tem npm ci, só os testes (node:test).
+      - name: Testes
+        run: npm test
+
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Baixa o código
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Imagem oficial do actionlint com versão fixada (sem "v" na tag Docker).
+      # Lê .github/workflows/ e, se existir, .github/actionlint.yaml.
+      - name: Confere os workflows
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color

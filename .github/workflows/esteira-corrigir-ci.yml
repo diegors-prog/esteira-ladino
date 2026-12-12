@@ -1,0 +1,274 @@
+name: Esteira · corrigir CI
+
+# CI vermelha (push) numa branch feature/ ou fix/ com PR aberto → UMA tentativa automática de correção.
+# Marca da tentativa: trailer "Esteira-Correcao: ci" no commit (um hook commit-msg põe em todo commit deste job).
+# Se o topo da branch já tem o trailer, a CI falhou de novo depois da correção: só avisa. Fila esteira-obra.
+#
+# Dois jobs: o Claude roda num checkout da branch da obra (código não confiável) e nada da esteira roda
+# depois dele naquele runner. O "concluir" (sem Claude) baixa a main, confere caminhos, comenta e avisa.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  decidir:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (startsWith(github.event.workflow_run.head_branch, 'feature/') || startsWith(github.event.workflow_run.head_branch, 'fix/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      rodar: ${{ steps.portao.outputs.rodar }}
+      acao: ${{ steps.portao.outputs.acao }}
+      pr: ${{ steps.portao.outputs.pr }}
+      branch: ${{ steps.portao.outputs.branch }}
+      base: ${{ steps.portao.outputs.base }}
+      linha: ${{ steps.portao.outputs.linha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Autoriza (quem fez o push, PR aberto, topo da branch, trailer, main protegida)
+        id: portao
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/esteira/scripts/autorizar.mjs corrigir-ci
+
+  # A CI falhou de novo depois da correção: comenta no PR e avisa. Sem Claude, sem fila.
+  avisar-de-novo:
+    needs: decidir
+    if: needs.decidir.outputs.acao == 'avisar_de_novo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Comenta no PR
+        id: ci
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ needs.decidir.outputs.pr }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: node .github/esteira/scripts/ci.mjs de-novo
+      - name: Avisa no Telegram
+        if: steps.ci.outputs.aviso != ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: ${{ steps.ci.outputs.aviso }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+  corrigir:
+    needs: decidir
+    if: needs.decidir.outputs.rodar == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: esteira-obra
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read # quem faz push é o app do Claude
+      issues: write
+      pull-requests: write
+      id-token: write # troca OIDC pelo token do app do Claude
+      actions: read # ler o log da CI
+    env:
+      BRANCH: ${{ needs.decidir.outputs.branch }}
+      BASE: ${{ needs.decidir.outputs.base }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+    outputs:
+      seguir: ${{ steps.topo.outputs.seguir }}
+      motivo: ${{ steps.topo.outputs.motivo }}
+      claude: ${{ steps.claude.outcome }}
+    steps:
+      # fetch-depth 0: traz também a origin/<base> para a conferência de caminhos abaixo.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.decidir.outputs.branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # Só shell inline daqui até o Claude: os scripts deste checkout vêm da branch da obra (não confiável);
+      # este YAML vem da main. workflow_run não restaura .claude/ nem CLAUDE.md da base, então uma branch que
+      # mexeu neles (ou em outro caminho protegido) nem acorda o Claude. Mesma lista de CAMINHOS_PROTEGIDOS
+      # (lib.mjs); mude as duas juntas.
+      - name: Confere o topo, os caminhos protegidos e prepara o trailer
+        id: topo
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]; then
+            echo "Há commit mais novo em $BRANCH; a próxima CI decide."
+            echo "seguir=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          protegidos=$(git diff --name-only --no-renames "origin/$BASE...HEAD" -- .github .claude .esteira CLAUDE.md package.json .gitignore .mcp.json)
+          if [ -n "$protegidos" ]; then
+            echo "::error::A branch mexeu em caminho protegido; não acordo o Claude nela."
+            echo "$protegidos"
+            echo "motivo=a branch mexeu em caminho protegido; não acordei o Claude (confira antes de qualquer merge)" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          # Todo commit deste job leva o trailer (uma tentativa só, sem depender do Claude lembrar).
+          cat > .git/hooks/commit-msg <<'HOOK'
+          #!/bin/sh
+          git interpret-trailers --in-place --if-exists doNothing --trailer "Esteira-Correcao: ci" "$1"
+          HOOK
+          chmod +x .git/hooks/commit-msg
+          echo "seguir=true" >> "$GITHUB_OUTPUT"
+
+      - name: Prepara o isolamento dos subprocessos (bubblewrap)
+        if: steps.topo.outputs.seguir == 'true'
+        continue-on-error: true
+        run: |
+          if command -v apt-get >/dev/null && command -v sudo >/dev/null; then
+            for i in 1 2 3; do
+              sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat && break
+              echo "apt-get attempt $i failed, retrying..."
+              sleep 5
+            done
+          fi
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && command -v sudo >/dev/null; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      # Sem a skill esteira-implementar (ela exige proposta e saída estruturada, que aqui não existem):
+      # o objetivo é só deixar a CI verde seguindo o CLAUDE.md.
+      - name: Claude corrige
+        id: claude
+        if: steps.topo.outputs.seguir == 'true'
+        timeout-minutes: 35
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # O push que disparou a CI veio do app do Claude: o action exige o bot na lista.
+          allowed_bots: claude[bot]
+          additional_permissions: |
+            actions: read
+          prompt: |
+            A CI falhou na branch `${{ needs.decidir.outputs.branch }}` (PR #${{ needs.decidir.outputs.pr }}), run id ${{ github.event.workflow_run.id }}.
+            Leia o log das etapas que falharam com `gh run view ${{ github.event.workflow_run.id }} --log-failed`, encontre a causa e corrija com commits nesta mesma branch.
+            Siga o CLAUDE.md (commits em Conventional Commits, `npm test` antes de commitar, caminhos protegidos).
+            Não há proposta nem saída estruturada neste modo: o objetivo é só deixar a CI verde.
+            Não desligue nem enfraqueça testes para a CI passar.
+            Termine com `git push origin HEAD`. Se a falha não for do código deste PR (ex.: erro em caminho protegido), não mude nada e explique por quê.
+          claude_args: |
+            --model opus
+            --max-turns 50
+            --permission-mode acceptEdits
+            --append-system-prompt "Responda em português do Brasil. Nunca faça merge, rebase, force push nem push na main."
+            --allowedTools "Read(./**),Glob,Grep,Edit(./src/**),Edit(./public/**),Edit(./test/**),Edit(./README.md),Skill,Task,Agent,Bash(gh run view ${{ github.event.workflow_run.id }} --log-failed),Bash(git status),Bash(git status --short),Bash(git diff),Bash(git diff --stat),Bash(git diff --cached),Bash(git diff origin/main...HEAD),Bash(git diff --stat origin/main...HEAD),Bash(git log --oneline -20),Bash(git log --oneline origin/main..HEAD),Bash(git show --stat HEAD),Bash(git add *),Bash(git commit *),Bash(git push origin HEAD),Bash(npm test),Bash(node --test *)"
+            --disallowedTools "WebFetch,WebSearch,Edit(./.github/**),Edit(./.claude/**),Edit(./.esteira/**),Edit(./CLAUDE.md),Edit(./package.json),Edit(./.gitignore),Edit(./.mcp.json),Edit(./.git/**),Read(./.git/**),Read(//proc/**),Read(~/.claude/**),Read(~/.claude.json),Read(~/.config/**),Read(~/.ssh/**),Read(~/.gitconfig),Read(~/.git-credentials),Read(~/.npmrc),Read(~/.docker/**),Read(//home/runner/work/_temp/**),Read(./.env),Read(./.env.*),Bash(git *--output*),Bash(git commit --no-verify *),Bash(git commit -n *),Bash(git push --force *),Bash(git push -f *),Bash(git push origin main *),Bash(git rebase *),Bash(git reset --hard *),Bash(git merge *),Bash(curl *),Bash(wget *)"
+
+  # Sem Claude e com a main baixada de novo (workflow_run: checkout padrão = branch padrão).
+  concluir:
+    needs: [decidir, corrigir]
+    if: >-
+      always() &&
+      needs.decidir.outputs.rodar == 'true' &&
+      needs.corrigir.result != 'skipped' &&
+      needs.corrigir.outputs.seguir != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    env:
+      PR: ${{ needs.decidir.outputs.pr }}
+      BRANCH: ${{ needs.decidir.outputs.branch }}
+      BASE: ${{ needs.decidir.outputs.base }}
+      LINHA: ${{ needs.decidir.outputs.linha }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+    steps:
+      # Mantém a credencial: este job não roda código da branch, e o fetch dela precisa disso em repo privado.
+      - name: Baixa a esteira confiável (main)
+        if: always()
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - if: always()
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Confere os caminhos da branch
+        id: caminhos
+        if: always() && needs.corrigir.result == 'success'
+        run: node .github/esteira/scripts/caminhos.mjs "$BASE" "$BRANCH"
+
+      - name: Comenta no PR
+        id: ci
+        if: always() && steps.caminhos.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/esteira/scripts/ci.mjs corrigi
+
+      - name: Avisa no Telegram
+        if: always() && steps.ci.outcome == 'success' && steps.ci.outputs.aviso != ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: ${{ steps.ci.outputs.aviso }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      # ---- falha (inclusive cancelamento e tempo esgotado): comentário de pausa no PR + aviso ----
+      - name: Registra a pausa no PR
+        id: pausar
+        if: always() && steps.ci.outcome != 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MOTIVO: >-
+            ${{ (needs.corrigir.outputs.claude == 'failure' && 'o Claude falhou ao corrigir a CI (limite de uso, tempo esgotado ou erro na execução)')
+            || (needs.corrigir.result == 'cancelled' && 'a correção da CI foi cancelada ou passou do tempo')
+            || needs.corrigir.outputs.motivo
+            || steps.caminhos.outputs.motivo
+            || 'erro inesperado ao corrigir a CI' }}
+        run: node .github/esteira/scripts/pausar.mjs "$PR" corrigir-ci "$MOTIVO"
+
+      - name: Avisa a pausa
+        if: always() && steps.ci.outcome != 'success' && steps.pausar.outputs.aviso != ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: ${{ steps.pausar.outputs.aviso }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      - name: Avisa que nem a pausa deu certo
+        if: always() && steps.ci.outcome != 'success' && steps.pausar.outputs.aviso == ''
+        continue-on-error: true
+        uses: ./.github/actions/avisar-telegram
+        with:
+          texto: |-
+            ${{ env.LINHA }}
+            A correção automática da CI no PR #${{ env.PR }} falhou. Veja: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat: ${{ secrets.TELEGRAM_CHAT_ID }}

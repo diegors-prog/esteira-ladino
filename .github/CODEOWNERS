@@ -1,0 +1,10 @@
+# Caminhos que mudam a própria esteira ou as regras do Claude: só entram com revisão do dono.
+# Só vale quando o ruleset da main exige "Require review from Code Owners" (README, Configuração, passo 4).
+# Bot nenhum é dono: aprovação de bot não destrava estes caminhos.
+/.github/       @diegors-prog
+/.claude/       @diegors-prog
+/.esteira/      @diegors-prog
+/CLAUDE.md      @diegors-prog
+/package.json   @diegors-prog
+/.gitignore     @diegors-prog
+/.mcp.json      @diegors-prog

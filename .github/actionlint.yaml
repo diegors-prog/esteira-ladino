@@ -1,0 +1,9 @@
+# Configuração do actionlint (lida pelo job "actionlint" da CI).
+#
+# Os workflows da esteira usam `concurrency.queue: max` (GitHub Actions, maio/2026). O actionlint 1.7.12 ainda não
+# conhece a chave e acusa erro de sintaxe. Ignorado só esse erro, até sair a versão com o suporte
+# (rhysd/actionlint PR #654 / issue #657). Quando sair: tire este ignore e atualize a tag em ci.yml.
+paths:
+  .github/workflows/**/*.{yml,yaml}:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
