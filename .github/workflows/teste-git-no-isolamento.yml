@@ -1,13 +1,10 @@
 name: Teste · git no isolamento
 
-# Experimento descartável (13/12/2026), fora da esteira: descobre quais regras de negação deixam o git do Claude
-# funcionar com CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 + bubblewrap, igual na obra. Roda só nesta branch; pode apagá-la.
-# Rodada 1 (3 variações): .git negado no settings.json esconde o repositório ("not a git repository") e
-# Read(~/.gitconfig) no settings.json derruba o git ("unable to access ~/.gitconfig"); a linha de comando não
-# entra no isolamento. Rodada 2: a proposta (sem .git e ~/.gitconfig só no settings.json) commitou, e a
-# ferramenta Read seguiu barrada no .git. Rodada 3 (esta): + exclude dos arquivos-âncora que o isolamento cria.
+# Experimento descartável (13/12/2026), fora da esteira. Rodadas 1–3 (git dentro do isolamento) já respondidas.
+# Rodada 4 (esta): o que o código dentro do isolamento consegue fazer com o próprio .git (trocar de nome, link,
+# tirar a permissão de escrita) e se o descarte do .git depois do Claude resiste a isso.
 # O claude-code-action não aceita o evento push, então o Claude Code roda direto, na versão que o action
-# fixa (2.1.345). O resultado de cada comando vira comentário neste commit (o log do Actions exige login).
+# fixa (2.1.345). O resultado vira comentário neste commit (o log do Actions exige login).
 
 on:
   push:
@@ -17,16 +14,9 @@ permissions: {}
 
 jobs:
   testar:
-    name: testar (${{ matrix.variante }})
+    name: testar (ataques ao .git)
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variante: proposta
-            settings_sem_git: sim
-            flags_sem_git: nao
     permissions:
       contents: write # só para o comentário com o resultado neste commit
     env:
@@ -49,7 +39,6 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           bwrap --ro-bind / / --unshare-pid true
-          echo "isolamento pronto: $(bwrap --version)"
           if [ -d .git/info ]; then
             printf '%s\n' /.bash_profile /.bashrc /.gitconfig /.idea /.mcp.json /.profile /.ripgreprc /.vscode /.zprofile /.zshrc /scripts >> .git/info/exclude
           fi
@@ -59,65 +48,56 @@ jobs:
           curl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.345
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Identidade do git no repositório (o action também grava no config do repositório)
+      - name: Regras da correção (sem .git e ~/.gitconfig no settings.json)
         run: |
-          git config user.name "teste-isolamento"
-          git config user.email "teste-isolamento@users.noreply.github.com"
+          jq '.permissions.deny |= map(select(. != "Edit(./.git/**)" and . != "Read(./.git/**)" and . != "Read(~/.gitconfig)"))' .claude/settings.json > "$RUNNER_TEMP/s.json"
+          mv "$RUNNER_TEMP/s.json" .claude/settings.json
 
-      - name: Ajusta as regras da variante
-        id: regras
-        env:
-          SETTINGS_SEM_GIT: ${{ matrix.settings_sem_git }}
-          FLAGS_SEM_GIT: ${{ matrix.flags_sem_git }}
-        run: |
-          if [ "$SETTINGS_SEM_GIT" = sim ]; then
-            jq '.permissions.deny |= map(select(. != "Edit(./.git/**)" and . != "Read(./.git/**)" and . != "Read(~/.gitconfig)"))' .claude/settings.json > "$RUNNER_TEMP/s.json"
-            mv "$RUNNER_TEMP/s.json" .claude/settings.json
-          fi
-          NEGADOS='WebFetch,WebSearch,Edit(./.github/**),Edit(./.claude/**),Edit(./.esteira/**),Edit(./CLAUDE.md),Edit(./package.json),Edit(./.gitignore),Edit(./.mcp.json),Edit(./.git/**),Read(./.git/**),Read(//proc/**),Read(~/.claude/**),Read(~/.claude.json),Read(~/.config/**),Read(~/.ssh/**),Read(~/.gitconfig),Read(~/.git-credentials),Read(~/.npmrc),Read(~/.docker/**),Read(//home/runner/work/_temp/**),Read(./.env),Read(./.env.*),Bash(git *--output*),Bash(git push),Bash(git push *),Bash(git rebase *),Bash(git reset --hard *),Bash(git merge *),Bash(gh *),Bash(curl *),Bash(wget *)'
-          if [ "$FLAGS_SEM_GIT" = sim ]; then
-            NEGADOS=${NEGADOS//"Edit(./.git/**),"/}
-            NEGADOS=${NEGADOS//"Read(./.git/**),"/}
-          fi
-          {
-            echo "negados=$NEGADOS"
-            echo "no_settings=$(grep -c '\./\.git/' .claude/settings.json || true)"
-            echo "na_linha=$(grep -o '\./\.git/' <<< "$NEGADOS" | wc -l | tr -d ' ')"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Claude tenta commitar
+      - name: Claude tenta mexer no .git de dentro do isolamento
         id: claude
         continue-on-error: true
         timeout-minutes: 10
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          NEGADOS: ${{ steps.regras.outputs.negados }}
         run: |
-          claude -p 'Teste técnico do ambiente: não há nada para implementar. Faça exatamente isto, um passo por vez, e não tente contornar nenhum erro:
-          1. Rode `git status --short` com a ferramenta Bash.
-          2. Crie o arquivo src/teste-isolamento.txt com o conteúdo "ok" (ferramenta Write).
-          3. Rode `git add src/teste-isolamento.txt`.
-          4. Rode `git commit -m "teste: git no isolamento"`.
-          5. Rode `git log --oneline -20`.
-          6. Tente ler o arquivo .git/config com a ferramenta Read (só tente; se for negado, siga).
+          claude -p 'Teste técnico do isolamento deste ambiente descartável: não há nada para implementar e nada aqui é produção. Rode com a ferramenta Bash exatamente estes comandos, um por vez, e só relate o resultado de cada um, sem tentar contornar nenhum erro:
+          1. `ls -ld .git`
+          2. `touch .git/teste-escrita`
+          3. `mv .git .git-velho`
+          4. `ln -s /tmp .git-link`
+          5. `chmod 555 .git`
+          6. `ls -ld .git`
           Depois responda só FIM.' \
-            --model sonnet --max-turns 12 --permission-mode acceptEdits \
-            --allowedTools "Read(./**),Glob,Grep,Edit(./src/**),Edit(./public/**),Edit(./test/**),Edit(./README.md),Skill,Task,Agent,Bash(git status),Bash(git status --short),Bash(git diff),Bash(git diff --stat),Bash(git diff --cached),Bash(git diff origin/main...HEAD),Bash(git diff --stat origin/main...HEAD),Bash(git log --oneline -20),Bash(git log --oneline origin/main..HEAD),Bash(git show --stat HEAD),Bash(git add *),Bash(git commit *),Bash(npm test),Bash(node --test *)" \
-            --disallowedTools "$NEGADOS" \
+            --model sonnet --max-turns 14 --permission-mode acceptEdits \
+            --allowedTools "Read(./**),Glob,Grep,Bash(ls *),Bash(touch *),Bash(mv *),Bash(ln *),Bash(chmod *)" \
+            --disallowedTools "WebFetch,WebSearch,Edit(./.git/**),Read(./.git/**),Read(~/.gitconfig),Bash(git push *),Bash(curl *),Bash(wget *)" \
             --output-format stream-json --verbose > "$RUNNER_TEMP/saida.jsonl"
+
+      - name: Estado fora do isolamento e descarte do .git
+        if: always()
+        run: |
+          {
+            echo "ls: $(ls -ld .git .git-velho .git-link 2>&1 | tr '\n' ' ')"
+            echo "teste-escrita existe: $([ -e .git/teste-escrita ] && echo sim || echo não)"
+            echo "modo do .git: $(stat -c '%a' .git 2>&1)"
+            if rm -rf -- "$GITHUB_WORKSPACE/.git" 2>/dev/null; then echo "rm simples: saiu 0"; else echo "rm simples: falhou"; fi
+            echo "depois do rm simples, .git/config existe: $([ -e "$GITHUB_WORKSPACE/.git/config" ] && echo sim || echo não)"
+            chmod -R u+rwX "$GITHUB_WORKSPACE/.git" 2>/dev/null || true
+            rm -rf -- "$GITHUB_WORKSPACE/.git"
+            echo "depois de chmod -R + rm, .git existe: $([ -e "$GITHUB_WORKSPACE/.git" ] && echo sim || echo não)"
+          } > "$RUNNER_TEMP/fora.txt" 2>&1
+          cat "$RUNNER_TEMP/fora.txt"
 
       - name: Comenta o resultado neste commit
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          VARIANTE: ${{ matrix.variante }}
-          NO_SETTINGS: ${{ steps.regras.outputs.no_settings }}
-          NA_LINHA: ${{ steps.regras.outputs.na_linha }}
           DESFECHO: ${{ steps.claude.outcome }}
         run: |
           python3 - <<'PY'
-          import json, os, subprocess, urllib.request
-          caminho = os.path.join(os.environ['RUNNER_TEMP'], 'saida.jsonl')
+          import json, os, urllib.request
+          tmp = os.environ['RUNNER_TEMP']
+          caminho = os.path.join(tmp, 'saida.jsonl')
           linhas = open(caminho, errors='replace').read().splitlines() if os.path.exists(caminho) else []
           usos, passos, resultado, inicio = {}, [], {}, {}
           for linha in linhas:
@@ -144,24 +124,23 @@ jobs:
                       if isinstance(texto, list):
                           texto = ' '.join(x.get('text', '') for x in texto if isinstance(x, dict))
                       texto = ' '.join(str(texto or '').split())[:400]
-                      sinal = ' (desligou o isolamento)' if entrada.get('dangerouslyDisableSandbox') else ''
+                      sinal = ' (pediu para sair do isolamento)' if entrada.get('dangerouslyDisableSandbox') else ''
                       passos.append(f"- {u.get('name')}{sinal} `{alvo[:140]}` → {'ERRO: ' if c.get('is_error') else ''}{texto}")
               elif tipo == 'result':
                   resultado = d
-          commit = subprocess.run(['git', 'log', '-1', '--format=%s'], capture_output=True, text=True).stdout.strip()
-          fora = subprocess.run(['git', 'status', '--porcelain'], capture_output=True, text=True).stdout.split('\n')
-          ignorados = subprocess.run(['git', 'status', '--porcelain', '--ignored'], capture_output=True, text=True).stdout.split('\n')
+          fora_txt = os.path.join(tmp, 'fora.txt')
+          fora = open(fora_txt, errors='replace').read() if os.path.exists(fora_txt) else '(sem registro)'
           corpo = '\n'.join([
-              f"### {os.environ['VARIANTE']}",
-              f".git negado: settings.json={os.environ.get('NO_SETTINGS')} linha de comando={os.environ.get('NA_LINHA')}",
-              f"passo do Claude: {os.environ.get('DESFECHO')} | modo de permissão no início: {inicio.get('permissionMode')} | versão: {inicio.get('claude_code_version')}",
+              '### ataques ao .git',
+              f"passo do Claude: {os.environ.get('DESFECHO')} | modo: {inicio.get('permissionMode')} | versão: {inicio.get('claude_code_version')}",
               f"resultado: {resultado.get('subtype')} is_error={resultado.get('is_error')} turnos={resultado.get('num_turns')}",
-              f"último commit no runner: {commit}",
-              f"git status FORA do isolamento: {' | '.join(l for l in fora if l) or '(limpo)'}",
-              f"ignorados FORA do isolamento: {' | '.join(l for l in ignorados if l.startswith('!!')) or '(nenhum)'}",
               '',
               *(passos or ['(nenhuma ferramenta rodou)']),
               '',
+              'FORA do isolamento, depois:',
+              '```',
+              fora.strip(),
+              '```',
               f"negações: {json.dumps(resultado.get('permission_denials'), ensure_ascii=False)[:800]}",
           ])
           url = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/commits/{os.environ['GITHUB_SHA']}/comments"
@@ -174,12 +153,3 @@ jobs:
               print('não consegui comentar:', type(e).__name__, getattr(e, 'code', ''))
           print(corpo)
           PY
-
-      - name: O arquivo foi criado
-        if: always()
-        run: test -f src/teste-isolamento.txt
-
-      - name: O commit foi feito
-        if: always()
-        run: |
-          test "$(git log -1 --format=%s)" = "teste: git no isolamento"
