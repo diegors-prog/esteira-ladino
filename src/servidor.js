@@ -77,7 +77,10 @@ async function tratar(req, res, dependencias) {
     throw new ErroHttp(403, 'Host não permitido.');
   }
   // Caminho sem a query, para comparação exata com as rotas conhecidas. A query só é lida pela coleção.
-  const [caminho, query = ''] = (req.url ?? '/').split('?', 2);
+  const url = req.url ?? '/';
+  const inicioQuery = url.indexOf('?');
+  const caminho = inicioQuery === -1 ? url : url.slice(0, inicioQuery);
+  const query = inicioQuery === -1 ? '' : url.slice(inicioQuery + 1);
 
   if (caminho === '/api/tarefas') {
     return tratarColecao(req, res, dependencias, new URLSearchParams(query));

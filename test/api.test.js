@@ -300,7 +300,7 @@ describe('API: limpar concluídas (DELETE /api/tarefas?concluidas=true)', () => 
   it('sem o parâmetro responde 400 com { erro } e não apaga nada', async () => {
     await criar('Pendente');
     await criar('Feita', true);
-    for (const caminho of ['/api/tarefas', '/api/tarefas?concluidas=false', '/api/tarefas?concluidas=1', '/api/tarefas?outra=true']) {
+    for (const caminho of ['/api/tarefas', '/api/tarefas?concluidas=false', '/api/tarefas?concluidas=1', '/api/tarefas?outra=true', '/api/tarefas?x=1?concluidas=true']) {
       const resposta = await pedir(base, caminho, { metodo: 'DELETE' });
       assert.equal(resposta.status, 400, caminho);
       assert.equal(typeof resposta.dados.erro, 'string', caminho);
@@ -311,7 +311,8 @@ describe('API: limpar concluídas (DELETE /api/tarefas?concluidas=true)', () => 
 
   it('com concluidas=true remove só as concluídas e devolve a contagem', async () => {
     await criar('Outra feita', true);
-    const resposta = await pedir(base, '/api/tarefas?concluidas=true', { metodo: 'DELETE' });
+    // Um "?" a mais dentro da query não corta o parâmetro.
+    const resposta = await pedir(base, '/api/tarefas?nota=a?b&concluidas=true', { metodo: 'DELETE' });
     assert.equal(resposta.status, 200);
     assert.deepEqual(resposta.dados, { removidas: 2 });
     assert.equal(resposta.headers.get('cache-control'), 'no-store');
