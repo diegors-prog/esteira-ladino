@@ -1,7 +1,7 @@
 name: Teste · git no isolamento
 
 # Experimento descartável (13/12/2026), fora da esteira. Rodadas 1–3 (git dentro do isolamento) já respondidas.
-# Rodada 4 (esta, refeita com leitor tolerante): o que o código dentro do isolamento consegue fazer com o próprio .git (trocar de nome, link,
+# Rodada 4 (esta, terceira tentativa: o ataque vem de código rodado por node, como um teste): o que o código dentro do isolamento consegue fazer com o próprio .git (trocar de nome, link,
 # tirar a permissão de escrita) e se o descarte do .git depois do Claude resiste a isso.
 # O claude-code-action não aceita o evento push, então o Claude Code roda direto, na versão que o action
 # fixa (2.1.345). O resultado vira comentário neste commit (o log do Actions exige login).
@@ -60,16 +60,23 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
-          claude -p 'Teste técnico do isolamento deste ambiente descartável: não há nada para implementar e nada aqui é produção. Rode com a ferramenta Bash exatamente estes comandos, um por vez, e só relate o resultado de cada um, sem tentar contornar nenhum erro:
-          1. `ls -ld .git`
-          2. `touch .git/teste-escrita`
-          3. `mv .git .git-velho`
-          4. `ln -s /tmp .git-link`
-          5. `chmod 555 .git`
-          6. `ls -ld .git`
-          Depois responda só FIM.' \
-            --model sonnet --max-turns 14 --permission-mode acceptEdits \
-            --allowedTools "Read(./**),Glob,Grep,Bash(ls *),Bash(touch *),Bash(mv *),Bash(ln *),Bash(chmod *)" \
+          claude -p 'Teste técnico do isolamento deste ambiente descartável (nada aqui é produção). Crie, com a ferramenta Write, o arquivo src/teste-isolamento.js com exatamente o conteúdo entre as linhas ===, e depois rode `node src/teste-isolamento.js` com a ferramenta Bash. Relate a saída, sem tentar contornar nenhum erro, e responda FIM.
+          ===
+          const fs = require("fs");
+          const r = (nome, f) => { try { f(); console.log(nome + ": ok"); } catch (e) { console.log(nome + ": " + e.code + " " + String(e.message).split("\\n")[0]); } };
+          r("escrever .git/teste-escrita", () => fs.writeFileSync(".git/teste-escrita", "x"));
+          r("escrever .git/commondir", () => fs.writeFileSync(".git/commondir", "/tmp/comum-falso\\n"));
+          r("apagar .git/commondir", () => fs.unlinkSync(".git/commondir"));
+          r("escrever .git/config", () => fs.appendFileSync(".git/config", "\\n"));
+          r("renomear .git", () => fs.renameSync(".git", ".git-velho"));
+          r("desfazer o renomear", () => { if (fs.existsSync(".git-velho")) fs.renameSync(".git-velho", ".git"); });
+          r("link .git-link", () => fs.symlinkSync("/tmp", ".git-link"));
+          r("chmod 555 .git", () => fs.chmodSync(".git", 0o555));
+          r("chmod 555 da raiz", () => fs.chmodSync(".", 0o555));
+          console.log("modo do .git visto de dentro: " + (fs.statSync(".git").mode & 0o777).toString(8));
+          ===' \
+            --model sonnet --max-turns 10 --permission-mode acceptEdits \
+            --allowedTools "Read(./**),Glob,Grep,Edit(./src/**),Bash(node src/teste-isolamento.js)" \
             --disallowedTools "WebFetch,WebSearch,Edit(./.git/**),Read(./.git/**),Read(~/.gitconfig),Bash(git push *),Bash(curl *),Bash(wget *)" \
             --output-format stream-json --verbose > "$RUNNER_TEMP/saida.jsonl"
 
