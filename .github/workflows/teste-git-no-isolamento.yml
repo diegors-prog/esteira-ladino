@@ -1,7 +1,7 @@
 name: Teste · git no isolamento
 
 # Experimento descartável (13/12/2026), fora da esteira. Rodadas 1–3 (git dentro do isolamento) já respondidas.
-# Rodada 4 (esta): o que o código dentro do isolamento consegue fazer com o próprio .git (trocar de nome, link,
+# Rodada 4 (esta, refeita com leitor tolerante): o que o código dentro do isolamento consegue fazer com o próprio .git (trocar de nome, link,
 # tirar a permissão de escrita) e se o descarte do .git depois do Claude resiste a isso.
 # O claude-code-action não aceita o evento push, então o Claude Code roda direto, na versão que o action
 # fixa (2.1.345). O resultado vira comentário neste commit (o log do Actions exige login).
@@ -100,34 +100,41 @@ jobs:
           caminho = os.path.join(tmp, 'saida.jsonl')
           linhas = open(caminho, errors='replace').read().splitlines() if os.path.exists(caminho) else []
           usos, passos, resultado, inicio = {}, [], {}, {}
+          erros = []
           for linha in linhas:
               try:
                   d = json.loads(linha)
               except ValueError:
                   continue
-              tipo = d.get('type')
-              conteudo = (d.get('message') or {}).get('content')
-              if tipo == 'system' and d.get('subtype') == 'init':
-                  inicio = d
-              elif tipo == 'assistant' and isinstance(conteudo, list):
-                  for c in conteudo:
-                      if c.get('type') == 'tool_use':
-                          usos[c.get('id')] = c
-              elif tipo == 'user' and isinstance(conteudo, list):
-                  for c in conteudo:
-                      if c.get('type') != 'tool_result':
-                          continue
-                      u = usos.get(c.get('tool_use_id'), {})
-                      entrada = u.get('input') or {}
-                      alvo = entrada.get('command') or entrada.get('file_path') or ''
-                      texto = c.get('content')
-                      if isinstance(texto, list):
-                          texto = ' '.join(x.get('text', '') for x in texto if isinstance(x, dict))
-                      texto = ' '.join(str(texto or '').split())[:400]
-                      sinal = ' (pediu para sair do isolamento)' if entrada.get('dangerouslyDisableSandbox') else ''
-                      passos.append(f"- {u.get('name')}{sinal} `{alvo[:140]}` → {'ERRO: ' if c.get('is_error') else ''}{texto}")
-              elif tipo == 'result':
-                  resultado = d
+              if not isinstance(d, dict):
+                  continue
+              try:
+                  tipo = d.get('type')
+                  m = d.get('message')
+                  conteudo = m.get('content') if isinstance(m, dict) else None
+                  if tipo == 'system' and d.get('subtype') == 'init':
+                      inicio = d
+                  elif tipo == 'assistant' and isinstance(conteudo, list):
+                      for c in conteudo:
+                          if c.get('type') == 'tool_use':
+                              usos[c.get('id')] = c
+                  elif tipo == 'user' and isinstance(conteudo, list):
+                      for c in conteudo:
+                          if c.get('type') != 'tool_result':
+                              continue
+                          u = usos.get(c.get('tool_use_id'), {})
+                          entrada = u.get('input') or {}
+                          alvo = entrada.get('command') or entrada.get('file_path') or ''
+                          texto = c.get('content')
+                          if isinstance(texto, list):
+                              texto = ' '.join(x.get('text', '') for x in texto if isinstance(x, dict))
+                          texto = ' '.join(str(texto or '').split())[:400]
+                          sinal = ' (pediu para sair do isolamento)' if entrada.get('dangerouslyDisableSandbox') else ''
+                          passos.append(f"- {u.get('name')}{sinal} `{alvo[:140]}` → {'ERRO: ' if c.get('is_error') else ''}{texto}")
+                  elif tipo == 'result':
+                      resultado = d
+              except Exception as e:
+                  erros.append(f'{type(e).__name__}: {e}'[:200])
           fora_txt = os.path.join(tmp, 'fora.txt')
           fora = open(fora_txt, errors='replace').read() if os.path.exists(fora_txt) else '(sem registro)'
           corpo = '\n'.join([
@@ -142,7 +149,10 @@ jobs:
               fora.strip(),
               '```',
               f"negações: {json.dumps(resultado.get('permission_denials'), ensure_ascii=False)[:800]}",
+              f"erros do leitor: {erros[:5]}",
           ])
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write(corpo + '\n')
           url = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/commits/{os.environ['GITHUB_SHA']}/comments"
           req = urllib.request.Request(url, data=json.dumps({'body': corpo[:60000]}).encode(), method='POST', headers={
               'Authorization': f"Bearer {os.environ['GH_TOKEN']}", 'Accept': 'application/vnd.github+json'})
