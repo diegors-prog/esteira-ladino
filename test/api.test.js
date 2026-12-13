@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { request } from 'node:http';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LIMITE_CORPO, criarServidor, hostPermitido } from '../src/servidor.js';
@@ -330,5 +330,63 @@ describe('API de tarefas (repositório em arquivo)', () => {
     assert.equal(await repositorio.remover('c-0'), false);
     assert.equal(await repositorio.buscar('c-0'), null);
     assert.equal((await repositorio.buscar('c-1')).titulo, 'Tarefa 1');
+  });
+});
+
+describe('removerConcluidas nos dois repositórios', () => {
+  let pasta;
+  let arquivosCriados = 0;
+
+  before(async () => {
+    pasta = await mkdtemp(join(tmpdir(), 'tarefas-limpar-'));
+  });
+
+  after(async () => {
+    await rm(pasta, { recursive: true, force: true });
+  });
+
+  const iniciais = () => [
+    { id: 'p-1', titulo: 'Pendente 1', concluida: false, criadaEm: '2026-01-01T09:01:00.000Z' },
+    { id: 'c-1', titulo: 'Concluída 1', concluida: true, criadaEm: '2026-01-01T09:02:00.000Z' },
+    { id: 'p-2', titulo: 'Pendente 2', concluida: false, criadaEm: '2026-01-01T09:03:00.000Z' },
+    { id: 'c-2', titulo: 'Concluída 2', concluida: true, criadaEm: '2026-01-01T09:04:00.000Z' },
+  ];
+
+  const fabricas = {
+    memoria: async () => new RepositorioMemoria(iniciais()),
+    arquivo: async () => {
+      // Arquivo gravado à mão, como os dados que já existiam antes desta mudança.
+      arquivosCriados += 1;
+      const arquivo = join(pasta, `tarefas-${arquivosCriados}.json`);
+      await writeFile(arquivo, JSON.stringify(iniciais()), 'utf8');
+      return new RepositorioArquivo(arquivo);
+    },
+  };
+
+  for (const [nome, fabricar] of Object.entries(fabricas)) {
+    it(`${nome}: remove só as concluídas, devolve a contagem e depois 0`, async () => {
+      const repositorio = await fabricar();
+      assert.equal(await repositorio.removerConcluidas(), 2);
+      const restantes = (await repositorio.listar()).map((t) => t.id).sort();
+      assert.deepEqual(restantes, ['p-1', 'p-2']);
+      assert.equal(await repositorio.removerConcluidas(), 0);
+      assert.equal((await repositorio.listar()).length, 2);
+    });
+  }
+
+  it('arquivo: lista vazia (arquivo inexistente) devolve 0 e não cria o arquivo', async () => {
+    const arquivo = join(pasta, 'nao-existe', 'tarefas.json');
+    const repositorio = new RepositorioArquivo(arquivo);
+    assert.equal(await repositorio.removerConcluidas(), 0);
+    await assert.rejects(readdir(join(pasta, 'nao-existe')), { code: 'ENOENT' });
+  });
+
+  it('arquivo: limpar junto com um salvamento não perde nenhum dos dois', async () => {
+    const repositorio = await fabricas.arquivo();
+    const nova = { id: 'p-3', titulo: 'Nova', concluida: false, criadaEm: '2026-01-01T09:05:00.000Z' };
+    const [removidas] = await Promise.all([repositorio.removerConcluidas(), repositorio.salvar(nova)]);
+    assert.equal(removidas, 2);
+    const restantes = (await repositorio.listar()).map((t) => t.id).sort();
+    assert.deepEqual(restantes, ['p-1', 'p-2', 'p-3']);
   });
 });
