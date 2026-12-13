@@ -154,36 +154,66 @@ describe('workflows: triagem diz o motivo da falha', () => {
   });
 });
 
-// Com CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 + bubblewrap, o Claude Code aplica no disco dos comandos as negações do
-// .claude/settings.json (pasta negada fica vazia, arquivo negado fica ilegível). Em 13/12/2026 o .git e o
-// ~/.gitconfig negados ali deixaram o git da obra sem repositório e nada foi commitado. As negações da linha de
-// comando valem só para as ferramentas: é nelas que o .git fica longe do Read/Edit.
+// Com CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 + bubblewrap, o Claude Code aplica no disco dos comandos as negações Read/Edit
+// dos arquivos de settings (o .claude/settings.json e o JSON do --settings): pasta negada fica vazia, arquivo negado
+// fica ilegível. Em 13/12/2026 o .git e o ~/.gitconfig negados ali deixaram o git da obra sem repositório e nada foi
+// commitado. --allowedTools/--disallowedTools valem só para as ferramentas: é neles que o .git fica longe do Read/Edit.
 describe('workflows: o git do Claude funciona dentro do isolamento', () => {
   const caminhoDa = (regra) => regra.match(/^(?:Read|Edit)\((.*)\)$/)?.[1];
+  const quebraOGit = (regra) => {
+    const caminho = caminhoDa(regra);
+    return caminho !== undefined && (/(^|\/)\.git(\/|$)/.test(caminho) || /(^|\/)\.gitconfig$/.test(caminho));
+  };
+  const negadosNoSettings = JSON.parse(readFileSync('.claude/settings.json', 'utf8')).permissions?.deny ?? [];
+  const linhaDe = (passo, flag) => passo.find((l) => l.includes(flag)) ?? '';
+
   it('o settings.json não nega o .git nem o ~/.gitconfig', () => {
-    const negados = JSON.parse(readFileSync('.claude/settings.json', 'utf8')).permissions?.deny ?? [];
-    const quebramOGit = negados.filter((regra) => {
-      const caminho = caminhoDa(regra);
-      return caminho !== undefined && (/(^|\/)\.git(\/|$)/.test(caminho) || /(^|\/)\.gitconfig$/.test(caminho));
-    });
-    assert.deepEqual(quebramOGit, [], 'negar o .git ou o ~/.gitconfig no settings.json esconde o repositório do git do Claude');
+    assert.deepEqual(negadosNoSettings.filter(quebraOGit), [],
+      'negar o .git ou o ~/.gitconfig no settings.json cega o git do Claude dentro do isolamento');
+  });
+  it('o settings.json mantém o que ele deve esconder dos comandos (pasta temporária, /proc, credenciais)', () => {
+    for (const regra of ['Read(//home/runner/work/_temp/**)', 'Read(//proc/**)', 'Read(~/.ssh/**)', 'Read(~/.claude/**)',
+      'Read(~/.git-credentials)']) {
+      assert.ok(negadosNoSettings.includes(regra), `falta ${regra} no settings.json: só ali a negação vale no disco`);
+    }
   });
   for (const nome of OBRAS) {
     it(`${nome}: commita, as ferramentas seguem longe do .git e o token fica fora do .git/config`, () => {
       const [passo] = passos(ler(nome), (l) => /uses:\s*anthropics\/claude-code-action@/.test(l));
       assert.ok(passo, 'passo do Claude não encontrado');
-      const permitidos = passo.find((l) => l.includes('--allowedTools')) ?? '';
-      const negados = passo.find((l) => l.includes('--disallowedTools')) ?? '';
+      const permitidos = linhaDe(passo, '--allowedTools');
+      const negados = linhaDe(passo, '--disallowedTools');
       for (const regra of ['Bash(git add *)', 'Bash(git commit *)']) {
         assert.ok(permitidos.includes(regra), `falta ${regra}: sem ele o Claude não commita`);
       }
       for (const regra of ['Read(./.git/**)', 'Edit(./.git/**)', 'Read(~/.gitconfig)']) {
-        assert.ok(negados.includes(regra), `falta ${regra} na linha de comando: as ferramentas do Claude alcançariam o .git`);
+        assert.ok(negados.includes(regra), `falta ${regra} no --disallowedTools: as ferramentas do Claude alcançariam o .git`);
       }
-      assert.ok(passo.some((l) => /^\s+allowed_bots:\s*\S/.test(l)),
-        'sem allowed_bots o action grava o token na URL do origin, no .git/config, que o git do Claude lê');
+      assert.doesNotMatch(linhaDe(passo, '--settings'), /\.git(\/|config)/,
+        'o JSON do --settings é arquivo de settings: negar o .git ali cega o git do Claude');
+      assert.ok(passo.some((l) => /^\s+allowed_bots:\s*['"]?[\w.-]+\[bot\]['"]?\s*$/.test(l)),
+        'sem allowed_bots (com um bot de verdade) o action grava o token na URL do origin, no .git/config');
+    });
+    it(`${nome}: apaga o .git logo depois do Claude (a limpeza do checkout não pode rodar git nele)`, () => {
+      const linhas = ler(nome).split('\n');
+      const iClaude = linhas.findIndex((l) => /uses:\s*anthropics\/claude-code-action@/.test(l));
+      const iDescarte = linhas.findIndex((l) => l.trim() === '- name: Descarta o .git que o código dos testes pôde mexer');
+      assert.ok(iDescarte > iClaude, 'falta o passo que apaga o .git depois do passo do Claude');
+      const descarte = passoEm(linhas, iDescarte);
+      assert.ok(descarte.some((l) => l.trim() === 'if: always()'), 'o descarte do .git tem de rodar sempre');
+      assert.ok(descarte.some((l) => l.includes('rm -rf -- "$GITHUB_WORKSPACE/.git"')), 'o descarte tem de apagar o .git');
+      const depois = linhas.slice(iDescarte + 1);
+      const proximoJob = depois.findIndex((l) => /^ {2}[a-z][\w-]*:\s*$/.test(l));
+      const resto = proximoJob < 0 ? depois : depois.slice(0, proximoJob);
+      assert.ok(!resto.some((l) => /^\s+- (name|uses|run):/.test(l)), 'nenhum passo pode vir depois do descarte no mesmo job');
     });
   }
+  it('a triagem (sem allowed_bots, com o token no .git/config) segue com o .git negado às ferramentas', () => {
+    const [passo] = passos(ler('esteira-triagem.yml'), (l) => /uses:\s*anthropics\/claude-code-action@/.test(l));
+    assert.ok(passo, 'passo do Claude da triagem não encontrado');
+    const negados = linhaDe(passo, '--disallowedTools');
+    for (const regra of ['Read(./.git/**)', 'Read(~/.gitconfig)']) assert.ok(negados.includes(regra), `falta ${regra} na triagem`);
+  });
   it('o bloco de isolamento tira do git os arquivos-âncora que o Claude Code cria na raiz', () => {
     for (const nome of [...OBRAS, 'ci.yml']) {
       const [passo] = passos(ler(nome), (l) => l.trim() === `- name: ${PASSO_ISOLAMENTO}`);

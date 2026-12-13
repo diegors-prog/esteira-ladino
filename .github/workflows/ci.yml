@@ -88,7 +88,9 @@ jobs:
           fi
           echo "isolamento pronto: $(bwrap --version)"
           # O isolamento do Claude Code cria arquivos vazios na raiz (.bashrc, .gitconfig, .mcp.json, .vscode...) para
-          # proteger esses caminhos contra escrita. O git não os vê: um deles num commit pausaria a obra (.mcp.json).
+          # proteger esses caminhos contra escrita (Claude Code 2.1.345, visto em 13/12/2026). Vão para o exclude: sem
+          # isso o git status do Claude os lista e um git add amplo os levaria ao PR (o .mcp.json ainda pausaria a obra).
+          # Na CI, sem checkout, não faz nada: existe para os quatro blocos serem iguais.
           if [ -d .git/info ]; then
             printf '%s\n' /.bash_profile /.bashrc /.gitconfig /.idea /.mcp.json /.profile /.ripgreprc /.vscode /.zprofile /.zshrc /scripts >> .git/info/exclude
           fi

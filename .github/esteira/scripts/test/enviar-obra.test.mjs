@@ -1,11 +1,15 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ERROS_DA_API, REGEX_REF, classificarErroPush, enviarObra, linhaDoResumo } from '../enviar-obra.mjs';
+import {
+  CONFIG_BLINDADA, ERROS_DA_API, REGEX_REF, classificarErroPush, contarPendentes, enviarObra, gitBlindado, linhaDoResumo,
+} from '../enviar-obra.mjs';
 import { REGEX_REF as REGEX_REF_CAMINHOS } from '../caminhos.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../enviar-obra.mjs', import.meta.url));
@@ -123,6 +127,63 @@ describe('enviar-obra: o gancho envia a branch da obra', () => {
   });
 });
 
+// O código dos testes da obra roda no isolamento com o .git gravável (é o que deixa o Claude commitar), e o gancho
+// roda FORA dele. Cada caso tem um controle com o git comum: se ele executar o comando plantado, o ataque é real
+// nesta versão do git; o git blindado não pode executar.
+describe('enviar-obra: o git do gancho é blindado contra um .git plantado', () => {
+  let raiz;
+  before(() => { raiz = mkdtempSync(join(tmpdir(), 'esteira-blindado-')); });
+  after(() => { rmSync(raiz, { recursive: true, force: true }); });
+
+  it('a configuração fixa desliga fsmonitor, hooks, submódulos e protocolos fora https/file', () => {
+    const texto = CONFIG_BLINDADA.join(' ');
+    for (const item of ['core.fsmonitor=false', 'core.hooksPath=/dev/null', 'submodule.recurse=false',
+      'push.recurseSubmodules=no', 'protocol.allow=never', 'protocol.https.allow=always']) {
+      assert.ok(texto.includes(item), `falta ${item}`);
+    }
+  });
+
+  it('não executa o fsmonitor de um repositório aninhado plantado no índice', (t) => {
+    const { repo, git, gitRemoto, branch } = montar(raiz, 'aninhado');
+    const marca = join(raiz, 'marca-aninhado');
+    mkdirSync(join(repo, 'test'));
+    const aninhado = join(repo, 'test', 'fx');
+    execFileSync('git', ['init', '--quiet', '--separate-git-dir', join(repo, 'test', 'fx-gd'), aninhado]);
+    const gitAninhado = gitEm(aninhado);
+    gitAninhado([...IDENTIDADE, 'commit', '--quiet', '--allow-empty', '-m', 'aninhado']);
+    gitAninhado(['config', 'core.fsmonitor', `touch "${marca}"; false`]);
+    git(['add', 'test/fx']);
+    try { git(['status', '--porcelain']); } catch { /* fsmonitor falho não importa ao controle */ }
+    if (!existsSync(marca)) t.diagnostic('controle: este git não executou o fsmonitor aninhado');
+    rmSync(marca, { force: true });
+    const gitFn = gitBlindado(repo);
+    contarPendentes(gitFn);
+    assert.equal(enviarObra({ branch, gitFn }).status, 'enviado');
+    assert.equal(existsSync(marca), false, 'o git blindado executou o fsmonitor do repositório aninhado');
+    assert.equal(topoRemoto(gitRemoto, branch), git(['rev-parse', 'HEAD']));
+  });
+
+  it('um .git/commondir plantado não troca a configuração usada no envio', (t) => {
+    const { repo, git, gitRemoto, branch } = montar(raiz, 'commondir');
+    commitar(git, repo, 'g.txt', 'g\n');
+    const marca = join(raiz, 'marca-commondir');
+    const falso = join(raiz, 'common-falso');
+    mkdirSync(falso);
+    for (const nome of ['objects', 'refs']) symlinkSync(join(repo, '.git', nome), join(falso, nome));
+    copyFileSync(join(repo, '.git', 'config'), join(falso, 'config'));
+    // No envio por remoto local, o git roda o receivepack da configuração: um comando plantado rodaria aqui fora.
+    execFileSync('git', ['config', '--file', join(falso, 'config'), 'remote.origin.receivepack', `touch "${marca}"; git-receive-pack`]);
+    writeFileSync(join(repo, '.git', 'commondir'), `${falso}\n`);
+    try { git(['push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`]); } catch { /* só o controle */ }
+    if (!existsSync(marca)) t.diagnostic('controle: este git não seguiu o commondir plantado');
+    rmSync(marca, { force: true });
+    commitar(git, repo, 'h.txt', 'h\n');
+    assert.equal(enviarObra({ branch, gitFn: gitBlindado(repo) }).status, 'enviado');
+    assert.equal(existsSync(marca), false, 'o git blindado seguiu o commondir plantado');
+    assert.equal(topoRemoto(gitRemoto, branch), git(['rev-parse', 'HEAD']));
+  });
+});
+
 describe('enviar-obra: falha do git vira frase segura', () => {
   it('classifica os casos comuns', () => {
     assert.match(classificarErroPush('remote: error: GH013: Repository rule violations found'), /regras do repositório/);
@@ -179,6 +240,16 @@ describe('enviar-obra: o gancho de verdade (stdin, cwd, resumo)', () => {
     assert.equal(topoRemoto(gitRemoto, branch), '');
     assert.match(resumo, /limite de uso da assinatura/);
     assert.match(resumo, /não foi enviada/);
+  });
+
+  it('recusa quando o .git não é uma pasta do repositório', () => {
+    const { repo, gitRemoto, branch } = montar(raiz, 'gitfile');
+    const movido = join(raiz, 'gitfile-movido.git');
+    renameSync(join(repo, '.git'), movido);
+    writeFileSync(join(repo, '.git'), `gitdir: ${movido}\n`);
+    const resumo = rodarGancho({ repo, branch, cwd: repo });
+    assert.match(resumo, /não é uma pasta/);
+    assert.equal(topoRemoto(gitRemoto, branch), '');
   });
 
   it('sem ESTEIRA_OBRA_BRANCH não faz nada e não quebra', () => {
