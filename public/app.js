@@ -1,6 +1,6 @@
 // Tela da lista de tarefas. A validação do título vem do mesmo arquivo de domínio que o servidor usa.
 // Dado do usuário só entra na página por textContent / atributos: nunca por innerHTML.
-import { validarTitulo } from '/dominio/tarefas.js';
+import { contarPendentes, textoPendentes, validarTitulo } from '/dominio/tarefas.js';
 
 const formulario = document.querySelector('#form-tarefa');
 const campo = document.querySelector('#titulo');
@@ -9,6 +9,7 @@ const mensagem = document.querySelector('#mensagem');
 const lista = document.querySelector('#lista');
 const carregando = document.querySelector('#carregando');
 const vazio = document.querySelector('#vazio');
+const contador = document.querySelector('#contador');
 const erroLista = document.querySelector('#erro-lista');
 const botaoRecarregar = document.querySelector('#recarregar');
 
@@ -45,6 +46,7 @@ async function carregar() {
   } catch (erro) {
     lista.replaceChildren();
     vazio.hidden = true;
+    contador.hidden = true;
     erroLista.hidden = false;
     avisar(`Não foi possível carregar as tarefas. ${erro.message}`, 'erro');
   } finally {
@@ -57,6 +59,9 @@ function desenhar(tarefas) {
   // O servidor já devolve na ordem certa (pendentes primeiro, mais novas primeiro).
   lista.replaceChildren(...tarefas.map(criarItem));
   vazio.hidden = tarefas.length > 0;
+  // Com a lista vazia, o aviso de "nenhuma tarefa ainda" já basta.
+  contador.textContent = textoPendentes(contarPendentes(tarefas));
+  contador.hidden = tarefas.length === 0;
 }
 
 function idDoCampo(tarefa) {

@@ -4,8 +4,10 @@ import {
   ErroDeValidacao,
   TITULO_MAX,
   alternarConclusao,
+  contarPendentes,
   criarTarefa,
   ordenar,
+  textoPendentes,
   validarTitulo,
 } from '../src/tarefas.js';
 
@@ -118,5 +120,41 @@ describe('ordenar', () => {
 
   it('lista vazia continua vazia', () => {
     assert.deepEqual(ordenar([]), []);
+  });
+});
+
+const tresComUmaConcluida = [
+  { id: 'a', concluida: false },
+  { id: 'b', concluida: true },
+  { id: 'c', concluida: false },
+];
+
+describe('contarPendentes', () => {
+  it('conta só as não concluídas', () => {
+    assert.equal(contarPendentes(tresComUmaConcluida), 2);
+  });
+
+  it('dá zero com lista vazia ou todas concluídas', () => {
+    assert.equal(contarPendentes([]), 0);
+    assert.equal(contarPendentes([{ id: 'a', concluida: true }]), 0);
+  });
+});
+
+describe('textoPendentes', () => {
+  it('usa plural para mais de uma', () => {
+    assert.equal(textoPendentes(2), '2 tarefas pendentes');
+    assert.equal(textoPendentes(15), '15 tarefas pendentes');
+  });
+
+  it('usa singular para exatamente uma', () => {
+    assert.equal(textoPendentes(1), '1 tarefa pendente');
+  });
+
+  it('avisa quando não há pendentes', () => {
+    assert.equal(textoPendentes(0), 'Nenhuma tarefa pendente');
+  });
+
+  it('com 3 tarefas e 1 concluída mostra 2 pendentes', () => {
+    assert.equal(textoPendentes(contarPendentes(tresComUmaConcluida)), '2 tarefas pendentes');
   });
 });
