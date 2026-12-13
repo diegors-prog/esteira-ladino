@@ -70,3 +70,19 @@ export function ordenar(tarefas) {
     return 0;
   });
 }
+
+/** Quantas tarefas ainda não foram concluídas. */
+export function contarPendentes(tarefas) {
+  return tarefas.filter((tarefa) => !tarefa.concluida).length;
+}
+
+/** Texto do contador de pendentes, com singular e plural. */
+export function textoPendentes(quantidade) {
+  if (quantidade === 0) {
+    return 'Nenhuma tarefa pendente';
+  }
+  if (quantidade === 1) {
+    return '1 tarefa pendente';
+  }
+  return `${quantidade} tarefas pendentes`;
+}
