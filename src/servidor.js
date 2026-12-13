@@ -76,11 +76,11 @@ async function tratar(req, res, dependencias) {
   if (!hostPermitido(req.headers.host, dependencias.hostsPermitidos)) {
     throw new ErroHttp(403, 'Host não permitido.');
   }
-  // Só o caminho, sem a query. Comparação exata com as rotas conhecidas.
-  const caminho = (req.url ?? '/').split('?')[0];
+  // Caminho sem a query, para comparação exata com as rotas conhecidas. A query só é lida pela coleção.
+  const [caminho, query = ''] = (req.url ?? '/').split('?', 2);
 
   if (caminho === '/api/tarefas') {
-    return tratarColecao(req, res, dependencias);
+    return tratarColecao(req, res, dependencias, new URLSearchParams(query));
   }
   const rotaItem = ROTA_ITEM.exec(caminho);
   if (rotaItem) {
@@ -93,7 +93,7 @@ async function tratar(req, res, dependencias) {
   throw new ErroHttp(404, 'Não encontrado.');
 }
 
-async function tratarColecao(req, res, { repositorio, gerarId, agora }) {
+async function tratarColecao(req, res, { repositorio, gerarId, agora }, parametros) {
   if (req.method === 'GET') {
     const tarefas = await repositorio.listar();
     return responderJson(res, 200, ordenar(tarefas));
@@ -104,7 +104,15 @@ async function tratarColecao(req, res, { repositorio, gerarId, agora }) {
     const salva = await repositorio.salvar(tarefa);
     return responderJson(res, 201, salva, { Location: `/api/tarefas/${salva.id}` });
   }
-  throw metodoNaoPermitido(['GET', 'POST']);
+  if (req.method === 'DELETE') {
+    // Ação destrutiva e sem desfazer: só com o pedido explícito. Sem ele, nada é apagado.
+    if (parametros.get('concluidas') !== 'true') {
+      throw new ErroHttp(400, 'Para apagar em lote, use /api/tarefas?concluidas=true.');
+    }
+    const removidas = await repositorio.removerConcluidas();
+    return responderJson(res, 200, { removidas });
+  }
+  throw metodoNaoPermitido(['GET', 'POST', 'DELETE']);
 }
 
 async function tratarItem(req, res, repositorio, id) {

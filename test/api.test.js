@@ -244,7 +244,7 @@ describe('API de tarefas (repositório em memória)', () => {
     it('405 com método errado, informando o Allow', async () => {
       const colecao = await pedir(base, '/api/tarefas', { metodo: 'PUT', json: { titulo: 'x' } });
       assert.equal(colecao.status, 405);
-      assert.equal(colecao.headers.get('allow'), 'GET, POST');
+      assert.equal(colecao.headers.get('allow'), 'GET, POST, DELETE');
 
       const tarefa = await criar('Método');
       const item = await pedir(base, `/api/tarefas/${tarefa.id}`);
@@ -270,6 +270,59 @@ describe('API de tarefas (repositório em memória)', () => {
       assert.equal(await pedirCru(porta, '/', { Host: `site-qualquer.example:${porta}` }), 403);
       assert.equal(await pedirCru(porta, '/api/tarefas', { Host: `localhost:${porta}` }), 200);
     });
+  });
+});
+
+describe('API: limpar concluídas (DELETE /api/tarefas?concluidas=true)', () => {
+  let servidor;
+  let base;
+
+  before(async () => {
+    ({ servidor, base } = await subir(new RepositorioMemoria()));
+  });
+
+  after(async () => {
+    await derrubar(servidor);
+  });
+
+  const criar = async (titulo, concluida = false) => {
+    const resposta = await pedir(base, '/api/tarefas', { metodo: 'POST', json: { titulo } });
+    assert.equal(resposta.status, 201, resposta.texto);
+    if (concluida) {
+      const marcada = await pedir(base, `/api/tarefas/${resposta.dados.id}`, { metodo: 'PATCH', json: { concluida: true } });
+      assert.equal(marcada.status, 200);
+    }
+    return resposta.dados;
+  };
+
+  const titulos = async () => (await pedir(base, '/api/tarefas')).dados.map((t) => t.titulo).sort();
+
+  it('sem o parâmetro responde 400 com { erro } e não apaga nada', async () => {
+    await criar('Pendente');
+    await criar('Feita', true);
+    for (const caminho of ['/api/tarefas', '/api/tarefas?concluidas=false', '/api/tarefas?concluidas=1', '/api/tarefas?outra=true']) {
+      const resposta = await pedir(base, caminho, { metodo: 'DELETE' });
+      assert.equal(resposta.status, 400, caminho);
+      assert.equal(typeof resposta.dados.erro, 'string', caminho);
+      assert.deepEqual(Object.keys(resposta.dados), ['erro'], caminho);
+    }
+    assert.deepEqual(await titulos(), ['Feita', 'Pendente']);
+  });
+
+  it('com concluidas=true remove só as concluídas e devolve a contagem', async () => {
+    await criar('Outra feita', true);
+    const resposta = await pedir(base, '/api/tarefas?concluidas=true', { metodo: 'DELETE' });
+    assert.equal(resposta.status, 200);
+    assert.deepEqual(resposta.dados, { removidas: 2 });
+    assert.equal(resposta.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await titulos(), ['Pendente']);
+  });
+
+  it('repetir sem concluídas devolve 0 e mantém as pendentes', async () => {
+    const resposta = await pedir(base, '/api/tarefas?concluidas=true', { metodo: 'DELETE' });
+    assert.equal(resposta.status, 200);
+    assert.deepEqual(resposta.dados, { removidas: 0 });
+    assert.deepEqual(await titulos(), ['Pendente']);
   });
 });
 
@@ -309,6 +362,19 @@ describe('API de tarefas (repositório em arquivo)', () => {
   it('o que a API grava sobrevive a um repositório novo (reinício) e não sobra temporário', async () => {
     const criada = await pedir(base, '/api/tarefas', { metodo: 'POST', json: { titulo: 'Persistir' } });
     assert.equal(criada.status, 201);
+
+    const depoisDoReinicio = await new RepositorioArquivo(arquivo).listar();
+    assert.deepEqual(depoisDoReinicio.map((t) => t.titulo), ['Persistir']);
+    assert.deepEqual(await readdir(join(pasta, 'data')), ['tarefas.json']);
+  });
+
+  it('limpar concluídas pela API grava no arquivo e não sobra temporário', async () => {
+    const feita = await pedir(base, '/api/tarefas', { metodo: 'POST', json: { titulo: 'Feita no arquivo' } });
+    await pedir(base, `/api/tarefas/${feita.dados.id}`, { metodo: 'PATCH', json: { concluida: true } });
+
+    const resposta = await pedir(base, '/api/tarefas?concluidas=true', { metodo: 'DELETE' });
+    assert.equal(resposta.status, 200);
+    assert.deepEqual(resposta.dados, { removidas: 1 });
 
     const depoisDoReinicio = await new RepositorioArquivo(arquivo).listar();
     assert.deepEqual(depoisDoReinicio.map((t) => t.titulo), ['Persistir']);
