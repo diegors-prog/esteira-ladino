@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { request } from 'node:http';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LIMITE_CORPO, criarServidor, hostPermitido } from '../src/servidor.js';
@@ -244,7 +244,7 @@ describe('API de tarefas (repositório em memória)', () => {
     it('405 com método errado, informando o Allow', async () => {
       const colecao = await pedir(base, '/api/tarefas', { metodo: 'PUT', json: { titulo: 'x' } });
       assert.equal(colecao.status, 405);
-      assert.equal(colecao.headers.get('allow'), 'GET, POST');
+      assert.equal(colecao.headers.get('allow'), 'GET, POST, DELETE');
 
       const tarefa = await criar('Método');
       const item = await pedir(base, `/api/tarefas/${tarefa.id}`);
@@ -270,6 +270,68 @@ describe('API de tarefas (repositório em memória)', () => {
       assert.equal(await pedirCru(porta, '/', { Host: `site-qualquer.example:${porta}` }), 403);
       assert.equal(await pedirCru(porta, '/api/tarefas', { Host: `localhost:${porta}` }), 200);
     });
+  });
+});
+
+describe('API: limpar concluídas (DELETE /api/tarefas?concluidas=true)', () => {
+  let servidor;
+  let base;
+
+  before(async () => {
+    ({ servidor, base } = await subir(new RepositorioMemoria()));
+  });
+
+  after(async () => {
+    await derrubar(servidor);
+  });
+
+  const criar = async (titulo, concluida = false) => {
+    const resposta = await pedir(base, '/api/tarefas', { metodo: 'POST', json: { titulo } });
+    assert.equal(resposta.status, 201, resposta.texto);
+    if (concluida) {
+      const marcada = await pedir(base, `/api/tarefas/${resposta.dados.id}`, { metodo: 'PATCH', json: { concluida: true } });
+      assert.equal(marcada.status, 200);
+    }
+    return resposta.dados;
+  };
+
+  const titulos = async () => (await pedir(base, '/api/tarefas')).dados.map((t) => t.titulo).sort();
+
+  it('sem o parâmetro responde 400 com { erro } e não apaga nada', async () => {
+    await criar('Pendente');
+    await criar('Feita', true);
+    for (const caminho of ['/api/tarefas', '/api/tarefas?concluidas=false', '/api/tarefas?concluidas=1', '/api/tarefas?outra=true', '/api/tarefas?x=1?concluidas=true']) {
+      const resposta = await pedir(base, caminho, { metodo: 'DELETE' });
+      assert.equal(resposta.status, 400, caminho);
+      assert.equal(typeof resposta.dados.erro, 'string', caminho);
+      assert.deepEqual(Object.keys(resposta.dados), ['erro'], caminho);
+    }
+    assert.deepEqual(await titulos(), ['Feita', 'Pendente']);
+  });
+
+  it('com concluidas=true remove só as concluídas e devolve a contagem', async () => {
+    await criar('Outra feita', true);
+    // Um "?" a mais dentro da query não corta o parâmetro.
+    const resposta = await pedir(base, '/api/tarefas?nota=a?b&concluidas=true', { metodo: 'DELETE' });
+    assert.equal(resposta.status, 200);
+    assert.deepEqual(resposta.dados, { removidas: 2 });
+    assert.equal(resposta.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await titulos(), ['Pendente']);
+  });
+
+  it('a página traz o botão "Limpar concluídas" começando oculto', async () => {
+    const pagina = await pedir(base, '/');
+    assert.match(pagina.texto, /<button id="limpar-concluidas"[^>]*\bhidden\b[^>]*>Limpar concluídas<\/button>/);
+    const script = await pedir(base, '/app.js');
+    assert.match(script.texto, /window\.confirm\(/);
+    assert.match(script.texto, /\/api\/tarefas\?concluidas=true/);
+  });
+
+  it('repetir sem concluídas devolve 0 e mantém as pendentes', async () => {
+    const resposta = await pedir(base, '/api/tarefas?concluidas=true', { metodo: 'DELETE' });
+    assert.equal(resposta.status, 200);
+    assert.deepEqual(resposta.dados, { removidas: 0 });
+    assert.deepEqual(await titulos(), ['Pendente']);
   });
 });
 
@@ -315,6 +377,19 @@ describe('API de tarefas (repositório em arquivo)', () => {
     assert.deepEqual(await readdir(join(pasta, 'data')), ['tarefas.json']);
   });
 
+  it('limpar concluídas pela API grava no arquivo e não sobra temporário', async () => {
+    const feita = await pedir(base, '/api/tarefas', { metodo: 'POST', json: { titulo: 'Feita no arquivo' } });
+    await pedir(base, `/api/tarefas/${feita.dados.id}`, { metodo: 'PATCH', json: { concluida: true } });
+
+    const resposta = await pedir(base, '/api/tarefas?concluidas=true', { metodo: 'DELETE' });
+    assert.equal(resposta.status, 200);
+    assert.deepEqual(resposta.dados, { removidas: 1 });
+
+    const depoisDoReinicio = await new RepositorioArquivo(arquivo).listar();
+    assert.deepEqual(depoisDoReinicio.map((t) => t.titulo), ['Persistir']);
+    assert.deepEqual(await readdir(join(pasta, 'data')), ['tarefas.json']);
+  });
+
   it('salvamentos ao mesmo tempo não se perdem', async () => {
     const repositorio = new RepositorioArquivo(join(pasta, 'concorrencia', 'tarefas.json'));
     const tarefas = Array.from({ length: 5 }, (_, i) => ({
@@ -330,5 +405,63 @@ describe('API de tarefas (repositório em arquivo)', () => {
     assert.equal(await repositorio.remover('c-0'), false);
     assert.equal(await repositorio.buscar('c-0'), null);
     assert.equal((await repositorio.buscar('c-1')).titulo, 'Tarefa 1');
+  });
+});
+
+describe('removerConcluidas nos dois repositórios', () => {
+  let pasta;
+  let arquivosCriados = 0;
+
+  before(async () => {
+    pasta = await mkdtemp(join(tmpdir(), 'tarefas-limpar-'));
+  });
+
+  after(async () => {
+    await rm(pasta, { recursive: true, force: true });
+  });
+
+  const iniciais = () => [
+    { id: 'p-1', titulo: 'Pendente 1', concluida: false, criadaEm: '2026-01-01T09:01:00.000Z' },
+    { id: 'c-1', titulo: 'Concluída 1', concluida: true, criadaEm: '2026-01-01T09:02:00.000Z' },
+    { id: 'p-2', titulo: 'Pendente 2', concluida: false, criadaEm: '2026-01-01T09:03:00.000Z' },
+    { id: 'c-2', titulo: 'Concluída 2', concluida: true, criadaEm: '2026-01-01T09:04:00.000Z' },
+  ];
+
+  const fabricas = {
+    memoria: async () => new RepositorioMemoria(iniciais()),
+    arquivo: async () => {
+      // Arquivo gravado à mão, como os dados que já existiam antes desta mudança.
+      arquivosCriados += 1;
+      const arquivo = join(pasta, `tarefas-${arquivosCriados}.json`);
+      await writeFile(arquivo, JSON.stringify(iniciais()), 'utf8');
+      return new RepositorioArquivo(arquivo);
+    },
+  };
+
+  for (const [nome, fabricar] of Object.entries(fabricas)) {
+    it(`${nome}: remove só as concluídas, devolve a contagem e depois 0`, async () => {
+      const repositorio = await fabricar();
+      assert.equal(await repositorio.removerConcluidas(), 2);
+      const restantes = (await repositorio.listar()).map((t) => t.id).sort();
+      assert.deepEqual(restantes, ['p-1', 'p-2']);
+      assert.equal(await repositorio.removerConcluidas(), 0);
+      assert.equal((await repositorio.listar()).length, 2);
+    });
+  }
+
+  it('arquivo: lista vazia (arquivo inexistente) devolve 0 e não cria o arquivo', async () => {
+    const arquivo = join(pasta, 'nao-existe', 'tarefas.json');
+    const repositorio = new RepositorioArquivo(arquivo);
+    assert.equal(await repositorio.removerConcluidas(), 0);
+    await assert.rejects(readdir(join(pasta, 'nao-existe')), { code: 'ENOENT' });
+  });
+
+  it('arquivo: limpar junto com um salvamento não perde nenhum dos dois', async () => {
+    const repositorio = await fabricas.arquivo();
+    const nova = { id: 'p-3', titulo: 'Nova', concluida: false, criadaEm: '2026-01-01T09:05:00.000Z' };
+    const [removidas] = await Promise.all([repositorio.removerConcluidas(), repositorio.salvar(nova)]);
+    assert.equal(removidas, 2);
+    const restantes = (await repositorio.listar()).map((t) => t.id).sort();
+    assert.deepEqual(restantes, ['p-1', 'p-2', 'p-3']);
   });
 });

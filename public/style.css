@@ -142,6 +142,13 @@ button:disabled {
   border-color: var(--cor-borda);
 }
 
+.limpar {
+  margin-top: 0.5rem;
+  color: var(--cor-erro);
+  background: transparent;
+  border-color: var(--cor-borda);
+}
+
 @media (max-width: 30rem) {
   .linha {
     flex-direction: column;

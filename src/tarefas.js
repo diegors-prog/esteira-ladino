@@ -76,10 +76,15 @@ export function contarPendentes(tarefas) {
   return tarefas.filter((tarefa) => !tarefa.concluida).length;
 }
 
+/** Quantas tarefas já foram concluídas. */
+export function contarConcluidas(tarefas) {
+  return tarefas.filter((tarefa) => tarefa.concluida).length;
+}
+
 /** Texto do contador de pendentes, com singular e plural. */
 export function textoPendentes(quantidade) {
   if (quantidade === 0) {
-    return 'Nenhuma tarefa pendente';
+    return 'Tudo em dia!';
   }
   if (quantidade === 1) {
     return '1 tarefa pendente';

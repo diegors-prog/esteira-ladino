@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-// Padrão Repository: o servidor só conhece listar / buscar / salvar / remover e não sabe onde os dados moram.
+// Padrão Repository: o servidor só conhece listar / buscar / salvar / remover / removerConcluidas e não sabe onde os dados moram.
 // Qual implementação usar é escolhido por quem cria o servidor (Strategy por injeção):
 // memória nos testes, arquivo JSON quando o app roda de verdade.
 // Todas as operações são async, mesmo na memória, para as duas serem trocáveis sem mudar quem chama.
@@ -33,6 +33,18 @@ export class RepositorioMemoria {
 
   async remover(id) {
     return this.#tarefas.delete(id);
+  }
+
+  // Apaga todas as concluídas de uma vez e devolve quantas saíram.
+  async removerConcluidas() {
+    let removidas = 0;
+    for (const [id, tarefa] of this.#tarefas) {
+      if (tarefa.concluida) {
+        this.#tarefas.delete(id);
+        removidas += 1;
+      }
+    }
+    return removidas;
   }
 }
 
@@ -79,6 +91,19 @@ export class RepositorioArquivo {
       }
       await this.#gravar(restantes);
       return true;
+    });
+  }
+
+  // Uma leitura e uma gravação atômica só, dentro da fila: nada se perde se outra mudança chegar junto.
+  removerConcluidas() {
+    return this.#exclusivo(async () => {
+      const tarefas = await this.#ler();
+      const restantes = tarefas.filter((tarefa) => !tarefa.concluida);
+      const removidas = tarefas.length - restantes.length;
+      if (removidas > 0) {
+        await this.#gravar(restantes);
+      }
+      return removidas;
     });
   }
 

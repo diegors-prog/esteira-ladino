@@ -4,6 +4,7 @@ import {
   ErroDeValidacao,
   TITULO_MAX,
   alternarConclusao,
+  contarConcluidas,
   contarPendentes,
   criarTarefa,
   ordenar,
@@ -140,6 +141,17 @@ describe('contarPendentes', () => {
   });
 });
 
+describe('contarConcluidas', () => {
+  it('conta só as concluídas', () => {
+    assert.equal(contarConcluidas(tresComUmaConcluida), 1);
+  });
+
+  it('dá zero com lista vazia ou nenhuma concluída', () => {
+    assert.equal(contarConcluidas([]), 0);
+    assert.equal(contarConcluidas([{ id: 'a', concluida: false }]), 0);
+  });
+});
+
 describe('textoPendentes', () => {
   it('usa plural para mais de uma', () => {
     assert.equal(textoPendentes(2), '2 tarefas pendentes');
@@ -151,7 +163,7 @@ describe('textoPendentes', () => {
   });
 
   it('avisa quando não há pendentes', () => {
-    assert.equal(textoPendentes(0), 'Nenhuma tarefa pendente');
+    assert.equal(textoPendentes(0), 'Tudo em dia!');
   });
 
   it('com 3 tarefas e 1 concluída mostra 2 pendentes', () => {

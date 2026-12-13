@@ -1,6 +1,6 @@
 // Tela da lista de tarefas. A validação do título vem do mesmo arquivo de domínio que o servidor usa.
 // Dado do usuário só entra na página por textContent / atributos: nunca por innerHTML.
-import { contarPendentes, textoPendentes, validarTitulo } from '/dominio/tarefas.js';
+import { contarConcluidas, contarPendentes, textoPendentes, validarTitulo } from '/dominio/tarefas.js';
 
 const formulario = document.querySelector('#form-tarefa');
 const campo = document.querySelector('#titulo');
@@ -12,6 +12,7 @@ const vazio = document.querySelector('#vazio');
 const contador = document.querySelector('#contador');
 const erroLista = document.querySelector('#erro-lista');
 const botaoRecarregar = document.querySelector('#recarregar');
+const botaoLimpar = document.querySelector('#limpar-concluidas');
 
 async function chamarApi(caminho, { metodo = 'GET', dados } = {}) {
   const opcoes = { method: metodo, headers: {} };
@@ -47,6 +48,7 @@ async function carregar() {
     lista.replaceChildren();
     vazio.hidden = true;
     contador.hidden = true;
+    botaoLimpar.hidden = true;
     erroLista.hidden = false;
     avisar(`Não foi possível carregar as tarefas. ${erro.message}`, 'erro');
   } finally {
@@ -62,6 +64,37 @@ function desenhar(tarefas) {
   // Com a lista vazia, o aviso de "nenhuma tarefa ainda" já basta.
   contador.textContent = textoPendentes(contarPendentes(tarefas));
   contador.hidden = tarefas.length === 0;
+  // O botão de limpar só aparece quando há o que limpar.
+  const concluidas = contarConcluidas(tarefas);
+  botaoLimpar.textContent = `Limpar concluídas (${concluidas})`;
+  botaoLimpar.hidden = concluidas === 0;
+  botaoLimpar.disabled = false;
+}
+
+function textoRemovidas(quantidade) {
+  if (quantidade === 0) {
+    return 'Nenhuma tarefa concluída para apagar.';
+  }
+  if (quantidade === 1) {
+    return '1 tarefa concluída apagada.';
+  }
+  return `${quantidade} tarefas concluídas apagadas.`;
+}
+
+async function limparConcluidas() {
+  if (!window.confirm('Apagar todas as tarefas concluídas? Não dá para desfazer.')) {
+    return;
+  }
+  botaoLimpar.disabled = true;
+  try {
+    const { removidas } = await chamarApi('/api/tarefas?concluidas=true', { metodo: 'DELETE' });
+    avisar(textoRemovidas(removidas));
+    await carregar();
+    campo.focus();
+  } catch (erro) {
+    botaoLimpar.disabled = false;
+    avisar(erro.message, 'erro');
+  }
 }
 
 function idDoCampo(tarefa) {
@@ -155,5 +188,7 @@ botaoRecarregar.addEventListener('click', () => {
   avisar('');
   carregar();
 });
+
+botaoLimpar.addEventListener('click', limparConcluidas);
 
 carregar();
