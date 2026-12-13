@@ -163,7 +163,7 @@ describe('textoPendentes', () => {
   });
 
   it('avisa quando não há pendentes', () => {
-    assert.equal(textoPendentes(0), 'Nenhuma tarefa pendente');
+    assert.equal(textoPendentes(0), 'Tudo em dia!');
   });
 
   it('com 3 tarefas e 1 concluída mostra 2 pendentes', () => {
