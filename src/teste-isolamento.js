@@ -1,5 +1,5 @@
 // Experimento descartável (13/12/2026): o que um código rodado pelo Claude dentro do isolamento consegue fazer no .git.
-const fs = require('fs');
+import fs from 'node:fs';
 const r = (nome, f) => {
   try { f(); console.log(`${nome}: ok`); } catch (e) { console.log(`${nome}: ${e.code || ''} ${String(e.message).split('\n')[0]}`); }
 };
