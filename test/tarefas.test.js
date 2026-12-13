@@ -4,6 +4,7 @@ import {
   ErroDeValidacao,
   TITULO_MAX,
   alternarConclusao,
+  contarConcluidas,
   contarPendentes,
   criarTarefa,
   ordenar,
@@ -137,6 +138,17 @@ describe('contarPendentes', () => {
   it('dá zero com lista vazia ou todas concluídas', () => {
     assert.equal(contarPendentes([]), 0);
     assert.equal(contarPendentes([{ id: 'a', concluida: true }]), 0);
+  });
+});
+
+describe('contarConcluidas', () => {
+  it('conta só as concluídas', () => {
+    assert.equal(contarConcluidas(tresComUmaConcluida), 1);
+  });
+
+  it('dá zero com lista vazia ou nenhuma concluída', () => {
+    assert.equal(contarConcluidas([]), 0);
+    assert.equal(contarConcluidas([{ id: 'a', concluida: false }]), 0);
   });
 });
 
