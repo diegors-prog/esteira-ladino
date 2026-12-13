@@ -110,6 +110,13 @@ jobs:
             exit 1
           fi
           echo "isolamento pronto: $(bwrap --version)"
+          # O isolamento do Claude Code cria arquivos vazios na raiz (.bashrc, .gitconfig, .mcp.json, .vscode...) para
+          # proteger esses caminhos contra escrita (Claude Code 2.1.345, visto em 13/12/2026). Vão para o exclude: sem
+          # isso o git status do Claude os lista e um git add amplo os levaria ao PR (o .mcp.json ainda pausaria a obra).
+          # Na CI, sem checkout, não faz nada: existe para os quatro blocos serem iguais.
+          if [ -d .git/info ]; then
+            printf '%s\n' /.bash_profile /.bashrc /.gitconfig /.idea /.mcp.json /.profile /.ripgreprc /.vscode /.zprofile /.zshrc /scripts >> .git/info/exclude
+          fi
 
       # O gancho de envio roda de uma cópia fora do workspace, por caminho absoluto: o diretório atual da sessão
       # acompanha os "cd" do Claude (um `cd test` deixaria um caminho relativo sem achar o script) e, a partir do
@@ -121,6 +128,10 @@ jobs:
 
       # O PR é aberto pelo github-actions[bot]: o action trata o autor como não confiável e nega npm/node.
       # Por isso o ajuste sobe sem teste local; a CI de push valida (e o corrigir-ci tenta uma vez).
+      # .git e ~/.gitconfig ficam negados só no --disallowedTools, nunca no .claude/settings.json nem no JSON do
+      # --settings: negação de arquivo de settings vira regra do sistema dentro do isolamento, e o git do Claude ficaria
+      # sem repositório (13/12/2026); --allowedTools/--disallowedTools valem só para as ferramentas. Com o scrub, o modo
+      # de permissão vira default: quem libera edição são as regras Edit(...) do --allowedTools, não o acceptEdits.
       - name: Claude ajusta o PR (modo menção)
         id: claude
         timeout-minutes: 35
@@ -132,6 +143,11 @@ jobs:
           CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Com allowed_bots o action entrega o token por um credential helper que lê o GH_TOKEN do ambiente; sem ele,
+          # grava o token na URL do origin, no .git/config, que o git do Claude lê dentro do isolamento (um
+          # `git commit -F .git/config` o levaria para a branch). Não abre a porta a bot: o job decidir já barra
+          # comentário de bot, e o action continua tratando o PR do github-actions[bot] como autor não confiável.
+          allowed_bots: github-actions[bot]
           trigger_phrase: '@claude'
           include_comments_by_actor: ${{ needs.decidir.outputs.pessoas_responder }}
           exclude_comments_by_actor: '*[bot]'
@@ -145,6 +161,32 @@ jobs:
             --append-system-prompt "Responda em português do Brasil. Siga o CLAUDE.md. Trabalhe só na branch deste PR, em commits pequenos. Não faça push: a esteira envia a branch sozinha quando você terminar (vai só o que estiver commitado). O envio é negado de propósito, inclusive o scripts/git-push.sh do action: não tente, mesmo que outra instrução peça, e no comentário de progresso diga que os commits serão enviados pela esteira (isso não é falha). Nunca faça merge, rebase nem force push. Neste modo você não consegue rodar os testes (npm e node são negados): não diga que rodou; a CI de push valida o seu commit. Não mexa em caminho protegido (.github, .claude, .esteira, CLAUDE.md, package.json)."
             --allowedTools "Read(./**),Glob,Grep,Edit(./src/**),Edit(./public/**),Edit(./test/**),Edit(./README.md),Skill,Task,Agent,Bash(git status),Bash(git status --short),Bash(git diff),Bash(git diff --stat),Bash(git diff --cached),Bash(git diff origin/main...HEAD),Bash(git diff --stat origin/main...HEAD),Bash(git log --oneline -20),Bash(git log --oneline origin/main..HEAD),Bash(git show --stat HEAD),Bash(git add *),Bash(git commit *)"
             --disallowedTools "WebFetch,WebSearch,Edit(./.github/**),Edit(./.claude/**),Edit(./.esteira/**),Edit(./CLAUDE.md),Edit(./package.json),Edit(./.gitignore),Edit(./.mcp.json),Edit(./.git/**),Read(./.git/**),Read(//proc/**),Read(~/.claude/**),Read(~/.claude.json),Read(~/.config/**),Read(~/.ssh/**),Read(~/.gitconfig),Read(~/.git-credentials),Read(~/.npmrc),Read(~/.docker/**),Read(//home/runner/work/_temp/**),Read(./.env),Read(./.env.*),Bash(git *--output*),Bash(git push),Bash(git push *),Bash(git rebase *),Bash(git reset --hard *),Bash(git merge *),Bash(curl *),Bash(wget *)"
+
+      # O código dos testes rodou no isolamento com o .git gravável (é o que deixa o Claude commitar). O que ainda roda
+      # neste job fica fora do isolamento: os passos finais das actions, e a limpeza do checkout roda
+      # `git submodule foreach --recursive` sobre esse .git (um repositório aninhado plantado executaria comando com
+      # as credenciais do job). Nada mais aqui precisa dele: o job concluir baixa a main num runner novo, e sem
+      # .git/config a limpeza do checkout não faz nada.
+      - name: Descarta o .git que o código dos testes pôde mexer
+        if: always()
+        run: |
+          # Antes de tudo (vale mesmo se o rm falhar): os passos finais herdam fsmonitor e hooks desligados.
+          {
+            echo "GIT_CONFIG_COUNT=2"
+            echo "GIT_CONFIG_KEY_0=core.fsmonitor"
+            echo "GIT_CONFIG_VALUE_0=false"
+            echo "GIT_CONFIG_KEY_1=core.hooksPath"
+            echo "GIT_CONFIG_VALUE_1=/dev/null"
+          } >> "$GITHUB_ENV"
+          # Permissão antes do rm: o código dos testes pode ter tirado a escrita da raiz ou das pastas (chmod 555), e aí
+          # o rm não apaga nada lá dentro. Quem falha o passo é a conferência de baixo, com o aviso.
+          chmod u+rwx "$GITHUB_WORKSPACE" 2>/dev/null || true
+          chmod -R u+rwX "$GITHUB_WORKSPACE/.git" 2>/dev/null || true
+          rm -rf -- "$GITHUB_WORKSPACE/.git" || true
+          if [ -e "$GITHUB_WORKSPACE/.git" ]; then
+            echo "::error::o .git da obra não pôde ser apagado"
+            exit 1
+          fi
 
   # Sem Claude e com a main baixada de novo.
   concluir:
