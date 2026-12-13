@@ -97,4 +97,5 @@ jobs:
         run: test -f src/teste-isolamento.txt
 
       - name: O commit foi feito
-        run: test "$(git log -1 --format=%s)" = "teste: git no isolamento"
+        run: |
+          test "$(git log -1 --format=%s)" = "teste: git no isolamento"
