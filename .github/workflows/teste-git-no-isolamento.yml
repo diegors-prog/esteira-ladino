@@ -72,12 +72,13 @@ jobs:
           {
             echo "ls: $(ls -ld .git .git-velho .git-link 2>&1 | tr '\n' ' ')"
             echo "teste-escrita existe: $([ -e .git/teste-escrita ] && echo sim || echo não)"
-            echo "modo do .git: $(stat -c '%a' .git 2>&1)"
+            echo "modo do .git: $(stat -c '%a' .git 2>&1) | modo da raiz: $(stat -c '%a' . 2>&1)"
             if rm -rf -- "$GITHUB_WORKSPACE/.git" 2>/dev/null; then echo "rm simples: saiu 0"; else echo "rm simples: falhou"; fi
             echo "depois do rm simples, .git/config existe: $([ -e "$GITHUB_WORKSPACE/.git/config" ] && echo sim || echo não)"
+            chmod u+rwx "$GITHUB_WORKSPACE" 2>/dev/null || true
             chmod -R u+rwX "$GITHUB_WORKSPACE/.git" 2>/dev/null || true
-            rm -rf -- "$GITHUB_WORKSPACE/.git"
-            echo "depois de chmod -R + rm, .git existe: $([ -e "$GITHUB_WORKSPACE/.git" ] && echo sim || echo não)"
+            rm -rf -- "$GITHUB_WORKSPACE/.git" || echo "rm robusto: falhou"
+            echo "depois do descarte da correção, .git existe: $([ -e "$GITHUB_WORKSPACE/.git" ] && echo sim || echo não)"
           } > "$RUNNER_TEMP/fora.txt" 2>&1
           cat "$RUNNER_TEMP/fora.txt"
 
@@ -121,7 +122,7 @@ jobs:
                           texto = c.get('content')
                           if isinstance(texto, list):
                               texto = ' '.join(x.get('text', '') for x in texto if isinstance(x, dict))
-                          texto = ' '.join(str(texto or '').split())[:400]
+                          texto = str(texto or '')[:4000]
                           sinal = ' (pediu para sair do isolamento)' if entrada.get('dangerouslyDisableSandbox') else ''
                           passos.append(f"- {u.get('name')}{sinal} `{alvo[:140]}` → {'ERRO: ' if c.get('is_error') else ''}{texto}")
                   elif tipo == 'result':
