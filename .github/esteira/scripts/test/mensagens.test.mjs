@@ -187,4 +187,10 @@ describe('aviso do ajuste', () => {
     assert.match(sem, /Respondi no PR #30, sem commit novo/);
     assert.doesNotMatch(sem, /Ajustei/);
   });
+  it('sem commit novo, aponta para o resumo da execução (o gancho diz lá se o envio falhou)', () => {
+    const sem = avisoAjuste({ linha: LINHA, pr: 30, urlPR: 'https://github.com/d/r/pull/30', mudou: false,
+      runUrl: 'https://github.com/d/r/actions/runs/9' });
+    assert.match(sem, /resumo da execução diz se o envio falhou: https:\/\/github\.com\/d\/r\/actions\/runs\/9/);
+    assert.doesNotMatch(avisoAjuste({ linha: LINHA, pr: 30, urlPR: 'u', mudou: true, runUrl: 'r' }), /resumo/);
+  });
 });

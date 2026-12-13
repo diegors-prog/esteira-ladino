@@ -561,12 +561,28 @@ export function acharSegredos(texto) {
 }
 
 /**
- * Regras que faltam na main para a esteira acordar o Claude numa obra.
- * regras = resposta de GET /repos/{o}/{r}/rules/branches/{branch} (lista de { type }).
+ * O que falta na main para a esteira acordar o Claude numa obra (lista vazia = pode).
+ * regras = resposta de GET /repos/{o}/{r}/rules/branches/{branch} (lista de { type, parameters }).
+ * Confere os PARÂMETROS que de fato impedem merge sem o dono, não só o tipo das regras: com 0 aprovações, ou
+ * sem a revisão de Code Owners, o app do Claude poderia aprovar e mesclar um PR da esteira (o autor desses PRs
+ * é o github-actions[bot], não o app).
  */
 export const REGRAS_EXIGIDAS_MAIN = Object.freeze(['pull_request', 'non_fast_forward']);
+export const CHECKS_EXIGIDOS_MAIN = Object.freeze(['testes', 'actionlint']);
 
 export function regrasFaltandoNaMain(regras) {
-  const tipos = new Set((Array.isArray(regras) ? regras : []).map((r) => r?.type));
-  return REGRAS_EXIGIDAS_MAIN.filter((t) => !tipos.has(t));
+  const lista = Array.isArray(regras) ? regras.filter((r) => r && typeof r === 'object') : [];
+  const falta = REGRAS_EXIGIDAS_MAIN.filter((t) => !lista.some((r) => r.type === t));
+  const prs = lista.filter((r) => r.type === 'pull_request').map((r) => r.parameters ?? {});
+  if (prs.length) {
+    if (!prs.some((p) => Number(p.required_approving_review_count) >= 1)) falta.push('pelo menos 1 aprovação no PR');
+    if (!prs.some((p) => p.require_code_owner_review === true)) falta.push('revisão de Code Owners');
+    if (!prs.some((p) => p.dismiss_stale_reviews_on_push === true)) falta.push('descartar aprovação velha a cada push');
+  }
+  const checks = new Set(lista
+    .filter((r) => r.type === 'required_status_checks')
+    .flatMap((r) => (Array.isArray(r.parameters?.required_status_checks) ? r.parameters.required_status_checks : []))
+    .map((c) => c?.context));
+  for (const nome of CHECKS_EXIGIDOS_MAIN) if (!checks.has(nome)) falta.push(`check obrigatório ${nome}`);
+  return falta;
 }

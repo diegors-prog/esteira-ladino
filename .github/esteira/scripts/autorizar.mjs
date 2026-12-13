@@ -270,7 +270,8 @@ export function pessoasCom(config, permissao) {
 // CLI
 // ---------------------------------------------------------------------------
 
-/** Fail-closed: obra só acorda o Claude com a main protegida por ruleset (PR obrigatório, sem force push). */
+/** Fail-closed: obra só acorda o Claude com a main protegida por ruleset (PR com 1 aprovação de code owner,
+ * aprovação velha descartada, checks testes/actionlint, sem force push). Ver regrasFaltandoNaMain. */
 async function exigirMainProtegida(branch) {
   const caminho = branch.split('/').map(encodeURIComponent).join('/');
   const regras = await gh('GET', `${caminhoRepo()}/rules/branches/${caminho}`);

@@ -1,15 +1,17 @@
 name: CI
 
-# Roda nos PRs e em todo push de main, feature/** e fix/**.
-# O push nas branches da esteira é o caminho garantido: PR aberto com GITHUB_TOKEN
-# nasce com o run esperando aprovação, mas o push da branch roda sozinho.
+# Roda em todo push de main, feature/**, fix/** (as branches da esteira e as suas) e dependabot/**.
+# Só no push, de propósito: o PR da esteira é aberto com o GITHUB_TOKEN e, desde junho de 2026, o GitHub
+# segura o run de pull_request desse PR esperando aprovação manual. Um run retido no mesmo commit podia
+# deixar os checks exigidos (testes, actionlint) em "Expected — Waiting". O check do push aparece no PR do
+# mesmo jeito (mesmo commit). Branch fora desses padrões não tem CI e o ruleset barra o merge dela.
 on:
-  pull_request:
   push:
     branches:
       - main
       - "feature/**"
       - "fix/**"
+      - "dependabot/**"
   workflow_dispatch:
 
 # Um push novo na mesma ref cancela o run antigo: só o último commit importa.
@@ -28,12 +30,12 @@ jobs:
       contents: read
     steps:
       - name: Baixa o código
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Instala o Node 22
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -48,13 +50,40 @@ jobs:
       contents: read
     steps:
       - name: Baixa o código
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # Imagem oficial do actionlint com versão fixada (sem "v" na tag Docker).
+      # Imagem oficial do actionlint fixada pelo digest (1.7.12): a tag do Docker pode ser movida, o digest não.
       # Lê .github/workflows/ e, se existir, .github/actionlint.yaml.
       - name: Confere os workflows
-        uses: docker://rhysd/actionlint:1.7.12
+        uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
         with:
           args: -color
+
+  # Prova, a cada push, que o runner aceita o isolamento OBRIGATÓRIO das obras: os mesmos comandos do passo
+  # "Prepara o isolamento dos subprocessos (bubblewrap)" de esteira-implementar, -ajustar e -corrigir-ci
+  # (o teste workflows.test.mjs confere que os quatro blocos são iguais). Não é check exigido no ruleset.
+  isolamento:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Prepara o isolamento dos subprocessos (bubblewrap)
+        run: |
+          if command -v apt-get >/dev/null && command -v sudo >/dev/null; then
+            for i in 1 2 3; do
+              sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat && break
+              echo "apt-get attempt $i failed, retrying..."
+              sleep 5
+            done
+          fi
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && command -v sudo >/dev/null; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          # Obrigatório: o Claude roda aqui o código dos testes que escreve. Sem isolamento, não roda.
+          if ! bwrap --ro-bind / / --unshare-pid true; then
+            echo "motivo=o isolamento dos comandos do Claude (bubblewrap) não ficou pronto no runner; tente de novo" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "isolamento pronto: $(bwrap --version)"

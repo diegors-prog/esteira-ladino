@@ -376,10 +376,13 @@ export function avisoCi(acao, { linha, pr, urlPR, runUrl, mudou }) {
   return finalizarAviso([linha, `A CI falhou de novo depois da correção; precisa de você: ${runUrl}`]);
 }
 
-/** mudou = o topo da branch do PR mudou durante o ajuste (fail-closed: sem commit novo, não diz "ajustei"). */
-export function avisoAjuste({ linha, pr, urlPR, mudou }) {
-  return finalizarAviso([
-    linha,
-    mudou ? `Ajustei o PR #${pr}: ${urlPR}` : `Respondi no PR #${pr}, sem commit novo: ${urlPR}`,
-  ]);
+/**
+ * mudou = o topo da branch do PR mudou durante o ajuste (fail-closed: sem commit novo, não diz "ajustei").
+ * Sem commit novo, aponta para o resumo da execução: se o ajuste devia ter mudado algo, o gancho de envio diz lá
+ * se a branch foi enviada e por quê.
+ */
+export function avisoAjuste({ linha, pr, urlPR, mudou, runUrl }) {
+  if (mudou) return finalizarAviso([linha, `Ajustei o PR #${pr}: ${urlPR}`]);
+  const resumo = runUrl ? ` Se eu devia ter mudado algo, o resumo da execução diz se o envio falhou: ${runUrl}` : '';
+  return finalizarAviso([linha, `Respondi no PR #${pr}, sem commit novo: ${urlPR}.${resumo}`]);
 }
