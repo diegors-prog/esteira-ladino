@@ -84,7 +84,7 @@ export function contarConcluidas(tarefas) {
 /** Texto do contador de pendentes, com singular e plural. */
 export function textoPendentes(quantidade) {
   if (quantidade === 0) {
-    return 'Nenhuma tarefa pendente';
+    return 'Tudo em dia!';
   }
   if (quantidade === 1) {
     return '1 tarefa pendente';
