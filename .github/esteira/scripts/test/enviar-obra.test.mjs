@@ -190,10 +190,11 @@ describe('enviar-obra: o git do gancho é blindado contra um .git plantado', () 
   it('um .git/commondir plantado não troca a configuração usada no envio', (t) => {
     const { repo, git, gitRemoto, branch } = montar(raiz, 'commondir');
     commitar(git, repo, 'g.txt', 'g\n');
+    commitar(git, repo, 'h.txt', 'h\n'); // antes do commondir plantado: depois dele, o git comum segue a pasta falsa
     const marca = join(raiz, 'marca-commondir');
     const falso = join(raiz, 'common-falso');
     mkdirSync(falso);
-    // Tudo do .git de verdade, menos a configuração (funciona com refs em arquivo ou em reftable).
+    // Tudo do .git de verdade, menos a configuração, o commondir, o HEAD e o índice.
     for (const nome of readdirSync(join(repo, '.git'))) {
       if (!['config', 'commondir', 'HEAD', 'index'].includes(nome)) symlinkSync(join(repo, '.git', nome), join(falso, nome));
     }
@@ -207,7 +208,7 @@ describe('enviar-obra: o git do gancho é blindado contra um .git plantado', () 
       return;
     }
     rmSync(marca, { force: true });
-    commitar(git, repo, 'h.txt', 'h\n');
+    // O envio blindado ainda conecta no receive-pack (mesmo sem nada novo): se seguisse o commondir, rodaria o plantado.
     const gitFn = gitBlindado(repo, COM_FILE);
     assert.equal(enviarObra({ branch, gitFn }).status, 'enviado');
     assert.equal(existsSync(marca), false, 'o git blindado seguiu o commondir plantado');

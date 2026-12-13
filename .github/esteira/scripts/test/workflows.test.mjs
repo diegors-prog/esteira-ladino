@@ -207,6 +207,8 @@ describe('workflows: o git do Claude funciona dentro do isolamento', () => {
       assert.match(corpo, /chmod -R u\+rwX "\$GITHUB_WORKSPACE\/\.git"[^\n]*\n\s*rm -rf -- "\$GITHUB_WORKSPACE\/\.git"/,
         'o descarte tem de devolver a permissão e só então apagar');
       assert.match(corpo, /GIT_CONFIG_KEY_0=core\.fsmonitor/, 'os passos finais herdam o fsmonitor desligado');
+      assert.ok(corpo.indexOf('GIT_CONFIG_KEY_0=core.fsmonitor') < corpo.indexOf('rm -rf --'),
+        'o fsmonitor desligado vai para o GITHUB_ENV antes do rm (com bash -e, um rm que falha pararia o passo antes)');
       assert.match(corpo, /if \[ -e "\$GITHUB_WORKSPACE\/\.git" \]; then/, 'o .git que sobreviver tem de falhar o passo');
       const depois = linhas.slice(iDescarte + 1);
       const proximoJob = depois.findIndex(ehChaveDeJob);
