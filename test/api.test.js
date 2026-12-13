@@ -318,6 +318,14 @@ describe('API: limpar concluídas (DELETE /api/tarefas?concluidas=true)', () => 
     assert.deepEqual(await titulos(), ['Pendente']);
   });
 
+  it('a página traz o botão "Limpar concluídas" começando oculto', async () => {
+    const pagina = await pedir(base, '/');
+    assert.match(pagina.texto, /<button id="limpar-concluidas"[^>]*\bhidden\b[^>]*>Limpar concluídas<\/button>/);
+    const script = await pedir(base, '/app.js');
+    assert.match(script.texto, /window\.confirm\(/);
+    assert.match(script.texto, /\/api\/tarefas\?concluidas=true/);
+  });
+
   it('repetir sem concluídas devolve 0 e mantém as pendentes', async () => {
     const resposta = await pedir(base, '/api/tarefas?concluidas=true', { metodo: 'DELETE' });
     assert.equal(resposta.status, 200);
