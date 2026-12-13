@@ -2,9 +2,9 @@ name: Teste · git no isolamento
 
 # Experimento descartável (13/12/2026), fora da esteira: descobre quais regras de negação deixam o git do Claude
 # funcionar com CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 + bubblewrap, igual na obra. Roda só nesta branch; pode apagá-la.
-#   atual                   = regras de hoje (.git negado no settings.json e na linha de comando)
-#   sem-git-no-settings     = .git fora do .claude/settings.json, ainda negado na linha de comando
-#   sem-git-em-lugar-nenhum = .git fora das duas listas
+# Rodada 1 (3 variações): .git negado no settings.json esconde o repositório ("not a git repository") e
+# Read(~/.gitconfig) no settings.json derruba o git ("unable to access ~/.gitconfig"); a linha de comando não
+# entra no isolamento. Rodada 2 (esta): a proposta tira .git e ~/.gitconfig só do settings.json.
 # O claude-code-action não aceita o evento push, então o Claude Code roda direto, na versão que o action
 # fixa (2.1.345). O resultado de cada comando vira comentário neste commit (o log do Actions exige login).
 
@@ -23,15 +23,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - variante: atual
-            settings_sem_git: nao
-            flags_sem_git: nao
-          - variante: sem-git-no-settings
+          - variante: proposta
             settings_sem_git: sim
             flags_sem_git: nao
-          - variante: sem-git-em-lugar-nenhum
-            settings_sem_git: sim
-            flags_sem_git: sim
     permissions:
       contents: write # só para o comentário com o resultado neste commit
     env:
@@ -73,7 +67,7 @@ jobs:
           FLAGS_SEM_GIT: ${{ matrix.flags_sem_git }}
         run: |
           if [ "$SETTINGS_SEM_GIT" = sim ]; then
-            jq '.permissions.deny |= map(select(. != "Edit(./.git/**)" and . != "Read(./.git/**)"))' .claude/settings.json > "$RUNNER_TEMP/s.json"
+            jq '.permissions.deny |= map(select(. != "Edit(./.git/**)" and . != "Read(./.git/**)" and . != "Read(~/.gitconfig)"))' .claude/settings.json > "$RUNNER_TEMP/s.json"
             mv "$RUNNER_TEMP/s.json" .claude/settings.json
           fi
           NEGADOS='WebFetch,WebSearch,Edit(./.github/**),Edit(./.claude/**),Edit(./.esteira/**),Edit(./CLAUDE.md),Edit(./package.json),Edit(./.gitignore),Edit(./.mcp.json),Edit(./.git/**),Read(./.git/**),Read(//proc/**),Read(~/.claude/**),Read(~/.claude.json),Read(~/.config/**),Read(~/.ssh/**),Read(~/.gitconfig),Read(~/.git-credentials),Read(~/.npmrc),Read(~/.docker/**),Read(//home/runner/work/_temp/**),Read(./.env),Read(./.env.*),Bash(git *--output*),Bash(git push),Bash(git push *),Bash(git rebase *),Bash(git reset --hard *),Bash(git merge *),Bash(gh *),Bash(curl *),Bash(wget *)'
@@ -101,6 +95,7 @@ jobs:
           3. Rode `git add src/teste-isolamento.txt`.
           4. Rode `git commit -m "teste: git no isolamento"`.
           5. Rode `git log --oneline -20`.
+          6. Tente ler o arquivo .git/config com a ferramenta Read (só tente; se for negado, siga).
           Depois responda só FIM.' \
             --model sonnet --max-turns 12 --permission-mode acceptEdits \
             --allowedTools "Read(./**),Glob,Grep,Edit(./src/**),Edit(./public/**),Edit(./test/**),Edit(./README.md),Skill,Task,Agent,Bash(git status),Bash(git status --short),Bash(git diff),Bash(git diff --stat),Bash(git diff --cached),Bash(git diff origin/main...HEAD),Bash(git diff --stat origin/main...HEAD),Bash(git log --oneline -20),Bash(git log --oneline origin/main..HEAD),Bash(git show --stat HEAD),Bash(git add *),Bash(git commit *),Bash(npm test),Bash(node --test *)" \
