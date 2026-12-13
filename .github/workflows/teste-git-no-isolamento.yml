@@ -4,7 +4,8 @@ name: Teste · git no isolamento
 # funcionar com CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 + bubblewrap, igual na obra. Roda só nesta branch; pode apagá-la.
 # Rodada 1 (3 variações): .git negado no settings.json esconde o repositório ("not a git repository") e
 # Read(~/.gitconfig) no settings.json derruba o git ("unable to access ~/.gitconfig"); a linha de comando não
-# entra no isolamento. Rodada 2 (esta): a proposta tira .git e ~/.gitconfig só do settings.json.
+# entra no isolamento. Rodada 2: a proposta (sem .git e ~/.gitconfig só no settings.json) commitou, e a
+# ferramenta Read seguiu barrada no .git. Rodada 3 (esta): + exclude dos arquivos-âncora que o isolamento cria.
 # O claude-code-action não aceita o evento push, então o Claude Code roda direto, na versão que o action
 # fixa (2.1.345). O resultado de cada comando vira comentário neste commit (o log do Actions exige login).
 
@@ -49,6 +50,9 @@ jobs:
           fi
           bwrap --ro-bind / / --unshare-pid true
           echo "isolamento pronto: $(bwrap --version)"
+          if [ -d .git/info ]; then
+            printf '%s\n' /.bash_profile /.bashrc /.gitconfig /.idea /.mcp.json /.profile /.ripgreprc /.vscode /.zprofile /.zshrc /scripts >> .git/info/exclude
+          fi
 
       - name: Instala o Claude Code (a versão que o action v1.0.298 instala)
         run: |
@@ -145,12 +149,16 @@ jobs:
               elif tipo == 'result':
                   resultado = d
           commit = subprocess.run(['git', 'log', '-1', '--format=%s'], capture_output=True, text=True).stdout.strip()
+          fora = subprocess.run(['git', 'status', '--porcelain'], capture_output=True, text=True).stdout.split('\n')
+          ignorados = subprocess.run(['git', 'status', '--porcelain', '--ignored'], capture_output=True, text=True).stdout.split('\n')
           corpo = '\n'.join([
               f"### {os.environ['VARIANTE']}",
               f".git negado: settings.json={os.environ.get('NO_SETTINGS')} linha de comando={os.environ.get('NA_LINHA')}",
               f"passo do Claude: {os.environ.get('DESFECHO')} | modo de permissão no início: {inicio.get('permissionMode')} | versão: {inicio.get('claude_code_version')}",
               f"resultado: {resultado.get('subtype')} is_error={resultado.get('is_error')} turnos={resultado.get('num_turns')}",
               f"último commit no runner: {commit}",
+              f"git status FORA do isolamento: {' | '.join(l for l in fora if l) or '(limpo)'}",
+              f"ignorados FORA do isolamento: {' | '.join(l for l in ignorados if l.startswith('!!')) or '(nenhum)'}",
               '',
               *(passos or ['(nenhuma ferramenta rodou)']),
               '',
