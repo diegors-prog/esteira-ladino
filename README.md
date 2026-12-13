@@ -188,9 +188,19 @@ O repositório é público: qualquer pessoa pode abrir issue e comentar. Por iss
   (abrir PR, avisar, pausar) roda em outro job, com a `main` baixada de novo. Credenciais do Claude e do Actions
   saem do ambiente dos comandos que ele roda (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`), e esses comandos rodam isolados
   pelo bubblewrap: o isolamento é obrigatório (sem ele, a obra pausa) e o job `isolamento` da CI prova, a cada
-  push, que o runner aceita. O isolamento esconde os outros processos e tira credenciais do ambiente, mas não protege
-  o disco: o gancho de envio e os passos finais das actions rodam fora dele e executam arquivos que o código dos
-  testes pode reescrever.
+  push, que o runner aceita. Limite honesto: o gancho de envio e os passos finais das actions rodam fora do
+  isolamento (o gancho roda de uma cópia em `$RUNNER_TEMP`, que os comandos do Claude não enxergam).
+- **O isolamento vale também para o disco, e por isso o `.git` não é negado no `settings.json`.** Com o scrub
+  ligado no Linux, o Claude Code roda todo comando do Claude dentro do bubblewrap (nem pedindo ele sai) e aplica
+  ali as negações do `.claude/settings.json`: pasta negada aparece vazia e arquivo negado fica ilegível. Negar o
+  `.git` ou o `~/.gitconfig` nesse arquivo deixa o git do Claude sem repositório ("not a git repository") e nenhuma
+  obra commita: foi o que travou a #2 em 13/12/2026, provado numa execução de teste. As negações da linha de comando
+  (`--disallowedTools`) valem só para as ferramentas do Claude e não entram no isolamento: é lá que ficam
+  `Read`/`Edit` do `.git` e `Read` do `~/.gitconfig`. Para o git dos comandos, o próprio Claude Code protege contra
+  escrita `.git/hooks`, `.git/config` e os arquivos de configuração (com arquivos vazios na raiz como âncora, que o
+  bloco de isolamento põe no `.git/info/exclude` para nenhum entrar num commit). E o token não fica no
+  `.git/config`: toda obra passa `allowed_bots`, e aí o action entrega o token por um credential helper que lê do
+  ambiente.
 - **O token do app do Claude tem escopo.** Todo passo do Claude passa `additional_permissions`: sem esse campo, o
   action pede o token com todas as permissões da instalação, inclusive escrever workflows. Com ele, só conteúdo,
   PRs, issues e leitura do Actions. Limite honesto: isso restringe o token que o action entrega, não o que o job
@@ -201,8 +211,9 @@ O repositório é público: qualquer pessoa pode abrir issue e comentar. Por iss
   digest), com a versão em comentário; o Dependabot abre o PR de atualização toda semana e ele só entra com a sua
   aprovação. Antes de aprovar uma troca do `claude-code-action`, leia o changelog: é ele quem recebe os tokens.
 - **As regras acima têm teste.** `workflows.test.mjs` falha a CI se uma action perder o pin, se a CI voltar a
-  rodar em `pull_request`, se um passo do Claude ficar sem escopo, se o Claude voltar a ter permissão de push ou se
-  o isolamento ficar opcional ou diferente entre os workflows.
+  rodar em `pull_request`, se um passo do Claude ficar sem escopo, se o Claude voltar a ter permissão de push, se
+  o isolamento ficar opcional ou diferente entre os workflows, se o `settings.json` voltar a negar o `.git` ou o
+  `~/.gitconfig`, ou se uma obra ficar sem `allowed_bots` ou sem o bloqueio do `.git` na linha de comando.
 - **Segredo não sai.** Antes de publicar comentário, PR ou aviso com texto do Claude, a esteira procura formatos de
   token; se achar, não publica e pausa.
 - **Merge é sempre humano**, e o ruleset da `main` garante isso. Antes de acordar o Claude numa obra, a esteira

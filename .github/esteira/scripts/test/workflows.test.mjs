@@ -153,3 +153,41 @@ describe('workflows: triagem diz o motivo da falha', () => {
     assert.match(tri, /steps\.diagnostico\.outputs\.motivo/);
   });
 });
+
+// Com CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 + bubblewrap, o Claude Code aplica no disco dos comandos as negações do
+// .claude/settings.json (pasta negada fica vazia, arquivo negado fica ilegível). Em 13/12/2026 o .git e o
+// ~/.gitconfig negados ali deixaram o git da obra sem repositório e nada foi commitado. As negações da linha de
+// comando valem só para as ferramentas: é nelas que o .git fica longe do Read/Edit.
+describe('workflows: o git do Claude funciona dentro do isolamento', () => {
+  const caminhoDa = (regra) => regra.match(/^(?:Read|Edit)\((.*)\)$/)?.[1];
+  it('o settings.json não nega o .git nem o ~/.gitconfig', () => {
+    const negados = JSON.parse(readFileSync('.claude/settings.json', 'utf8')).permissions?.deny ?? [];
+    const quebramOGit = negados.filter((regra) => {
+      const caminho = caminhoDa(regra);
+      return caminho !== undefined && (/(^|\/)\.git(\/|$)/.test(caminho) || /(^|\/)\.gitconfig$/.test(caminho));
+    });
+    assert.deepEqual(quebramOGit, [], 'negar o .git ou o ~/.gitconfig no settings.json esconde o repositório do git do Claude');
+  });
+  for (const nome of OBRAS) {
+    it(`${nome}: commita, as ferramentas seguem longe do .git e o token fica fora do .git/config`, () => {
+      const [passo] = passos(ler(nome), (l) => /uses:\s*anthropics\/claude-code-action@/.test(l));
+      assert.ok(passo, 'passo do Claude não encontrado');
+      const permitidos = passo.find((l) => l.includes('--allowedTools')) ?? '';
+      const negados = passo.find((l) => l.includes('--disallowedTools')) ?? '';
+      for (const regra of ['Bash(git add *)', 'Bash(git commit *)']) {
+        assert.ok(permitidos.includes(regra), `falta ${regra}: sem ele o Claude não commita`);
+      }
+      for (const regra of ['Read(./.git/**)', 'Edit(./.git/**)', 'Read(~/.gitconfig)']) {
+        assert.ok(negados.includes(regra), `falta ${regra} na linha de comando: as ferramentas do Claude alcançariam o .git`);
+      }
+      assert.ok(passo.some((l) => /^\s+allowed_bots:\s*\S/.test(l)),
+        'sem allowed_bots o action grava o token na URL do origin, no .git/config, que o git do Claude lê');
+    });
+  }
+  it('o bloco de isolamento tira do git os arquivos-âncora que o Claude Code cria na raiz', () => {
+    for (const nome of [...OBRAS, 'ci.yml']) {
+      const [passo] = passos(ler(nome), (l) => l.trim() === `- name: ${PASSO_ISOLAMENTO}`);
+      assert.match(corpoDoRun(passo ?? []), /\/\.mcp\.json .*>> \.git\/info\/exclude/, `${nome}: falta o exclude dos arquivos-âncora`);
+    }
+  });
+});

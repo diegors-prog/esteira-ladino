@@ -162,6 +162,11 @@ jobs:
             exit 1
           fi
           echo "isolamento pronto: $(bwrap --version)"
+          # O isolamento do Claude Code cria arquivos vazios na raiz (.bashrc, .gitconfig, .mcp.json, .vscode...) para
+          # proteger esses caminhos contra escrita. O git não os vê: um deles num commit pausaria a obra (.mcp.json).
+          if [ -d .git/info ]; then
+            printf '%s\n' /.bash_profile /.bashrc /.gitconfig /.idea /.mcp.json /.profile /.ripgreprc /.vscode /.zprofile /.zshrc /scripts >> .git/info/exclude
+          fi
 
       # O gancho de envio roda de uma cópia fora do workspace, por caminho absoluto: o diretório atual da sessão
       # acompanha os "cd" do Claude (um `cd test` deixaria um caminho relativo sem achar o script) e o workspace

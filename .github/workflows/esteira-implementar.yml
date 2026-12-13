@@ -192,6 +192,11 @@ jobs:
             exit 1
           fi
           echo "isolamento pronto: $(bwrap --version)"
+          # O isolamento do Claude Code cria arquivos vazios na raiz (.bashrc, .gitconfig, .mcp.json, .vscode...) para
+          # proteger esses caminhos contra escrita. O git não os vê: um deles num commit pausaria a obra (.mcp.json).
+          if [ -d .git/info ]; then
+            printf '%s\n' /.bash_profile /.bashrc /.gitconfig /.idea /.mcp.json /.profile /.ripgreprc /.vscode /.zprofile /.zshrc /scripts >> .git/info/exclude
+          fi
 
       # O gancho de envio roda de uma cópia fora do workspace, por caminho absoluto: o diretório atual da sessão
       # acompanha os "cd" do Claude (um `cd test` deixaria um caminho relativo sem achar o script) e, a partir do
@@ -204,6 +209,8 @@ jobs:
 
       # Permissões: comandos git em forma FECHADA (git log/diff/show com curinga aceitam --output=<arquivo>),
       # Read sem .git, /proc, arquivos de credencial da home e $RUNNER_TEMP (não a home inteira: o workspace mora nela), e nenhuma edição em caminho protegido.
+      # O .git e o ~/.gitconfig ficam negados AQUI, nunca no .claude/settings.json: o isolamento aplica no disco as negações
+      # do settings.json, e o git do Claude ficaria sem repositório (13/12/2026). A linha de comando vale só para as ferramentas.
       # timeout no PASSO (menor que o do job): estourou, o passo falha e o job "concluir" pausa a issue.
       - name: Claude implementa
         id: claude

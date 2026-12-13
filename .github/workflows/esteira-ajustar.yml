@@ -110,6 +110,11 @@ jobs:
             exit 1
           fi
           echo "isolamento pronto: $(bwrap --version)"
+          # O isolamento do Claude Code cria arquivos vazios na raiz (.bashrc, .gitconfig, .mcp.json, .vscode...) para
+          # proteger esses caminhos contra escrita. O git não os vê: um deles num commit pausaria a obra (.mcp.json).
+          if [ -d .git/info ]; then
+            printf '%s\n' /.bash_profile /.bashrc /.gitconfig /.idea /.mcp.json /.profile /.ripgreprc /.vscode /.zprofile /.zshrc /scripts >> .git/info/exclude
+          fi
 
       # O gancho de envio roda de uma cópia fora do workspace, por caminho absoluto: o diretório atual da sessão
       # acompanha os "cd" do Claude (um `cd test` deixaria um caminho relativo sem achar o script) e, a partir do
@@ -132,6 +137,11 @@ jobs:
           CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Com allowed_bots o action entrega o token por um credential helper que lê o GH_TOKEN do ambiente; sem ele,
+          # grava o token na URL do origin, no .git/config, que o git do Claude lê dentro do isolamento (um
+          # `git commit -F .git/config` o levaria para a branch). Não abre a porta a bot: o job decidir já barra
+          # comentário de bot, e o action continua tratando o PR do github-actions[bot] como autor não confiável.
+          allowed_bots: github-actions[bot]
           trigger_phrase: '@claude'
           include_comments_by_actor: ${{ needs.decidir.outputs.pessoas_responder }}
           exclude_comments_by_actor: '*[bot]'
