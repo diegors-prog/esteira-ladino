@@ -204,11 +204,15 @@ O repositório é público: qualquer pessoa pode abrir issue e comentar. Por iss
   protege contra escrita `.git/hooks`, `.git/config` e arquivos de configuração, com arquivos vazios na raiz como
   âncora, que o bloco de isolamento põe no `.git/info/exclude`.
 - **O `.git` que os testes podem mexer não é confiável fora do isolamento.** Para commitar, o git do Claude precisa
-  escrever no `.git`, e o código dos testes (no implementar e no corrigir-ci) também consegue: plantar um repositório
-  aninhado com comando no `core.fsmonitor`, ou um `.git/commondir` que troca a configuração. Por isso o gancho roda
-  todo git blindado (pasta do repositório fixa, sem fsmonitor, sem hooks, sem descer em submódulo, só https; os
-  testes de `enviar-obra.test.mjs` tentam os dois ataques), e logo depois do Claude um passo apaga o `.git` do
-  runner, para a limpeza do checkout não rodar git nele. O token não fica no `.git/config`: toda obra passa
+  escrever no `.git`, e o código dos testes (no implementar e no corrigir-ci) também consegue. O isolamento segura
+  o essencial: `.git/config`, `.git/commondir` e os hooks ficam só de leitura e o `.git` não pode ser trocado de
+  lugar (provado numa execução de teste em 13/12/2026, Claude Code 2.1.345). O resto do `.git` é gravável, e dá
+  para plantar no índice um repositório aninhado com comando no `core.fsmonitor`. Por isso o gancho roda todo git
+  blindado (pasta do repositório fixa, sem fsmonitor, sem hooks, sem descer em submódulo e, em produção, só https;
+  os testes de `enviar-obra.test.mjs` tentam os ataques, cada um com um controle pelo git comum), e logo depois do
+  Claude um passo apaga o `.git` do runner, para a limpeza do checkout não rodar git nele. Esse passo devolve antes
+  as permissões, porque o código dos testes consegue tirar a escrita da raiz do repositório (provado: o `rm`
+  simples falha), e falha alto se o `.git` sobreviver. O token não fica no `.git/config`: toda obra passa
   `allowed_bots`, e aí o action entrega o token por um credential helper que lê do ambiente (comportamento do
   v1.0.298; reconfira ao atualizar o action).
 - **Quem usa o Claude Code neste repositório no próprio computador** não herda mais do `settings.json` o bloqueio de

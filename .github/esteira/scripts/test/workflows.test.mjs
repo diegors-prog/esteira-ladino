@@ -189,23 +189,29 @@ describe('workflows: o git do Claude funciona dentro do isolamento', () => {
       for (const regra of ['Read(./.git/**)', 'Edit(./.git/**)', 'Read(~/.gitconfig)']) {
         assert.ok(negados.includes(regra), `falta ${regra} no --disallowedTools: as ferramentas do Claude alcançariam o .git`);
       }
-      assert.doesNotMatch(linhaDe(passo, '--settings'), /\.git(\/|config)/,
+      assert.doesNotMatch(linhaDe(passo, '--settings'), /\.git(\/|config|[)"'*])/,
         'o JSON do --settings é arquivo de settings: negar o .git ali cega o git do Claude');
       assert.ok(passo.some((l) => /^\s+allowed_bots:\s*['"]?[\w.-]+\[bot\]['"]?\s*$/.test(l)),
         'sem allowed_bots (com um bot de verdade) o action grava o token na URL do origin, no .git/config');
     });
     it(`${nome}: apaga o .git logo depois do Claude (a limpeza do checkout não pode rodar git nele)`, () => {
       const linhas = ler(nome).split('\n');
+      const ehChaveDeJob = (l) => /^ {2}[A-Za-z_][\w-]*:\s*(#.*)?$/.test(l);
       const iClaude = linhas.findIndex((l) => /uses:\s*anthropics\/claude-code-action@/.test(l));
       const iDescarte = linhas.findIndex((l) => l.trim() === '- name: Descarta o .git que o código dos testes pôde mexer');
       assert.ok(iDescarte > iClaude, 'falta o passo que apaga o .git depois do passo do Claude');
-      const descarte = passoEm(linhas, iDescarte);
-      assert.ok(descarte.some((l) => l.trim() === 'if: always()'), 'o descarte do .git tem de rodar sempre');
-      assert.ok(descarte.some((l) => l.includes('rm -rf -- "$GITHUB_WORKSPACE/.git"')), 'o descarte tem de apagar o .git');
+      assert.ok(!linhas.slice(iClaude, iDescarte).some(ehChaveDeJob), 'o descarte tem de estar no mesmo job do Claude');
+      const corpo = passoEm(linhas, iDescarte).join('\n');
+      assert.match(corpo, /^\s+if: always\(\)$/m, 'o descarte do .git tem de rodar sempre');
+      // chmod antes do rm: o código dos testes pode ter tirado a escrita das pastas (chmod 555).
+      assert.match(corpo, /chmod -R u\+rwX "\$GITHUB_WORKSPACE\/\.git"[^\n]*\n\s*rm -rf -- "\$GITHUB_WORKSPACE\/\.git"/,
+        'o descarte tem de devolver a permissão e só então apagar');
+      assert.match(corpo, /GIT_CONFIG_KEY_0=core\.fsmonitor/, 'os passos finais herdam o fsmonitor desligado');
+      assert.match(corpo, /if \[ -e "\$GITHUB_WORKSPACE\/\.git" \]; then/, 'o .git que sobreviver tem de falhar o passo');
       const depois = linhas.slice(iDescarte + 1);
-      const proximoJob = depois.findIndex((l) => /^ {2}[a-z][\w-]*:\s*$/.test(l));
+      const proximoJob = depois.findIndex(ehChaveDeJob);
       const resto = proximoJob < 0 ? depois : depois.slice(0, proximoJob);
-      assert.ok(!resto.some((l) => /^\s+- (name|uses|run):/.test(l)), 'nenhum passo pode vir depois do descarte no mesmo job');
+      assert.ok(!resto.some((l) => /^ {6}- /.test(l)), 'nenhum passo pode vir depois do descarte no mesmo job');
     });
   }
   it('a triagem (sem allowed_bots, com o token no .git/config) segue com o .git negado às ferramentas', () => {

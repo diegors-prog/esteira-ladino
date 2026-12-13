@@ -2,13 +2,15 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
-  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CONFIG_BLINDADA, ERROS_DA_API, REGEX_REF, classificarErroPush, contarPendentes, enviarObra, gitBlindado, linhaDoResumo,
+  ERROS_DA_API, REGEX_REF, classificarErroPush, configBlindada, contarPendentes, enviarObra, gitBlindado, linhaDoResumo,
+  protocolosDoAmbiente,
 } from '../enviar-obra.mjs';
 import { REGEX_REF as REGEX_REF_CAMINHOS } from '../caminhos.mjs';
 
@@ -19,6 +21,14 @@ const IDENTIDADE = ['-c', 'user.name=Teste', '-c', 'user.email=teste@exemplo.inv
 function gitEm(dir) {
   return (args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
+
+/** git no remoto bare por --git-dir: com safe.bareRepository=explicit (o action liga na sessão) o cwd não basta. */
+function gitNoRemoto(remoto) {
+  return (args) => execFileSync('git', ['--git-dir', remoto, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+/** Os testes usam remoto local (protocolo file); em produção o gancho só aceita https. */
+const COM_FILE = { protocolos: ['https', 'file'] };
 
 /** Repositório com remoto falso (bare) em pasta temporária, main enviada e a branch da obra criada. */
 function montar(raiz, nome, branch = 'feature/2-contador') {
@@ -33,7 +43,7 @@ function montar(raiz, nome, branch = 'feature/2-contador') {
   git(['remote', 'add', 'origin', remoto]);
   git(['push', '--quiet', 'origin', 'main']);
   git(['checkout', '--quiet', '-b', branch]);
-  return { repo, remoto, git, gitRemoto: gitEm(remoto), branch };
+  return { repo, remoto, git, gitRemoto: gitNoRemoto(remoto), branch };
 }
 
 function commitar(git, repo, arquivo, conteudo) {
@@ -135,12 +145,23 @@ describe('enviar-obra: o git do gancho é blindado contra um .git plantado', () 
   before(() => { raiz = mkdtempSync(join(tmpdir(), 'esteira-blindado-')); });
   after(() => { rmSync(raiz, { recursive: true, force: true }); });
 
-  it('a configuração fixa desliga fsmonitor, hooks, submódulos e protocolos fora https/file', () => {
-    const texto = CONFIG_BLINDADA.join(' ');
+  it('a configuração fixa desliga fsmonitor, hooks e submódulos, e em produção só aceita https', () => {
+    const texto = configBlindada().join(' ');
     for (const item of ['core.fsmonitor=false', 'core.hooksPath=/dev/null', 'submodule.recurse=false',
       'push.recurseSubmodules=no', 'protocol.allow=never', 'protocol.https.allow=always']) {
       assert.ok(texto.includes(item), `falta ${item}`);
     }
+    assert.doesNotMatch(texto, /protocol\.file/);
+    assert.deepEqual(protocolosDoAmbiente({}), ['https']);
+    assert.deepEqual(protocolosDoAmbiente({ ESTEIRA_GIT_PROTOCOLOS: 'https, file' }), ['https', 'file']);
+    assert.deepEqual(protocolosDoAmbiente({ ESTEIRA_GIT_PROTOCOLOS: 'ext::sh -c x' }), ['https']);
+  });
+
+  it('em produção (só https) o envio para um remoto local é recusado', () => {
+    const { repo, git, gitRemoto, branch } = montar(raiz, 'so-https');
+    commitar(git, repo, 'p.txt', 'p\n');
+    assert.equal(enviarObra({ branch, gitFn: gitBlindado(repo) }).status, 'falhou');
+    assert.equal(topoRemoto(gitRemoto, branch), '');
   });
 
   it('não executa o fsmonitor de um repositório aninhado plantado no índice', (t) => {
@@ -154,10 +175,13 @@ describe('enviar-obra: o git do gancho é blindado contra um .git plantado', () 
     gitAninhado(['config', 'core.fsmonitor', `touch "${marca}"; false`]);
     git(['add', 'test/fx']);
     try { git(['status', '--porcelain']); } catch { /* fsmonitor falho não importa ao controle */ }
-    if (!existsSync(marca)) t.diagnostic('controle: este git não executou o fsmonitor aninhado');
+    if (!existsSync(marca)) {
+      t.skip('controle: este git não executou o fsmonitor aninhado; o teste não prova nada aqui');
+      return;
+    }
     rmSync(marca, { force: true });
-    const gitFn = gitBlindado(repo);
-    contarPendentes(gitFn);
+    const gitFn = gitBlindado(repo, COM_FILE);
+    assert.ok(contarPendentes(gitFn) >= 1, 'o status blindado precisa ter rodado (há a pasta nova test/fx-gd)');
     assert.equal(enviarObra({ branch, gitFn }).status, 'enviado');
     assert.equal(existsSync(marca), false, 'o git blindado executou o fsmonitor do repositório aninhado');
     assert.equal(topoRemoto(gitRemoto, branch), git(['rev-parse', 'HEAD']));
@@ -169,18 +193,25 @@ describe('enviar-obra: o git do gancho é blindado contra um .git plantado', () 
     const marca = join(raiz, 'marca-commondir');
     const falso = join(raiz, 'common-falso');
     mkdirSync(falso);
-    for (const nome of ['objects', 'refs']) symlinkSync(join(repo, '.git', nome), join(falso, nome));
+    // Tudo do .git de verdade, menos a configuração (funciona com refs em arquivo ou em reftable).
+    for (const nome of readdirSync(join(repo, '.git'))) {
+      if (!['config', 'commondir', 'HEAD', 'index'].includes(nome)) symlinkSync(join(repo, '.git', nome), join(falso, nome));
+    }
     copyFileSync(join(repo, '.git', 'config'), join(falso, 'config'));
     // No envio por remoto local, o git roda o receivepack da configuração: um comando plantado rodaria aqui fora.
     execFileSync('git', ['config', '--file', join(falso, 'config'), 'remote.origin.receivepack', `touch "${marca}"; git-receive-pack`]);
     writeFileSync(join(repo, '.git', 'commondir'), `${falso}\n`);
     try { git(['push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`]); } catch { /* só o controle */ }
-    if (!existsSync(marca)) t.diagnostic('controle: este git não seguiu o commondir plantado');
+    if (!existsSync(marca)) {
+      t.skip('controle: este git não seguiu o commondir plantado; o teste não prova nada aqui');
+      return;
+    }
     rmSync(marca, { force: true });
     commitar(git, repo, 'h.txt', 'h\n');
-    assert.equal(enviarObra({ branch, gitFn: gitBlindado(repo) }).status, 'enviado');
+    const gitFn = gitBlindado(repo, COM_FILE);
+    assert.equal(enviarObra({ branch, gitFn }).status, 'enviado');
     assert.equal(existsSync(marca), false, 'o git blindado seguiu o commondir plantado');
-    assert.equal(topoRemoto(gitRemoto, branch), git(['rev-parse', 'HEAD']));
+    assert.equal(topoRemoto(gitRemoto, branch), gitFn(['rev-parse', 'HEAD']));
   });
 });
 
@@ -208,7 +239,7 @@ describe('enviar-obra: o gancho de verdade (stdin, cwd, resumo)', () => {
     const resumo = join(raiz, `resumo-${execucoes}.md`);
     writeFileSync(resumo, '');
     const env = { ...process.env, ESTEIRA_OBRA_BRANCH: branch, ESTEIRA_OBRA_BASE: base, CLAUDE_PROJECT_DIR: repo,
-      GITHUB_STEP_SUMMARY: resumo };
+      GITHUB_STEP_SUMMARY: resumo, ESTEIRA_GIT_PROTOCOLOS: 'https,file' };
     delete env.GITHUB_WORKSPACE;
     const entrada = JSON.stringify({ hook_event_name: evento, ...(erro ? { error: erro } : {}) });
     execFileSync(process.execPath, [SCRIPT], { cwd, env, input: entrada, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
@@ -240,6 +271,16 @@ describe('enviar-obra: o gancho de verdade (stdin, cwd, resumo)', () => {
     assert.equal(topoRemoto(gitRemoto, branch), '');
     assert.match(resumo, /limite de uso da assinatura/);
     assert.match(resumo, /não foi enviada/);
+  });
+
+  it('recusa quando o .git é um link para outra pasta', () => {
+    const { repo, gitRemoto, branch } = montar(raiz, 'gitlink-simbolico');
+    const movido = join(raiz, 'gitlink-simbolico-movido.git');
+    renameSync(join(repo, '.git'), movido);
+    symlinkSync(movido, join(repo, '.git'));
+    const resumo = rodarGancho({ repo, branch, cwd: repo });
+    assert.match(resumo, /não é uma pasta/);
+    assert.equal(topoRemoto(gitRemoto, branch), '');
   });
 
   it('recusa quando o .git não é uma pasta do repositório', () => {

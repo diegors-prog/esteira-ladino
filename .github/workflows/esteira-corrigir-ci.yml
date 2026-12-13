@@ -228,7 +228,23 @@ jobs:
       # .git/config a limpeza do checkout não faz nada.
       - name: Descarta o .git que o código dos testes pôde mexer
         if: always()
-        run: rm -rf -- "$GITHUB_WORKSPACE/.git"
+        run: |
+          # Permissão primeiro: o código dos testes pode ter tirado a escrita das pastas (chmod 555), e aí o rm não
+          # apaga nada lá dentro. Os passos finais herdam fsmonitor e hooks desligados, e .git que sobreviver falha alto.
+          chmod u+rwx "$GITHUB_WORKSPACE" 2>/dev/null || true
+          chmod -R u+rwX "$GITHUB_WORKSPACE/.git" 2>/dev/null || true
+          rm -rf -- "$GITHUB_WORKSPACE/.git"
+          {
+            echo "GIT_CONFIG_COUNT=2"
+            echo "GIT_CONFIG_KEY_0=core.fsmonitor"
+            echo "GIT_CONFIG_VALUE_0=false"
+            echo "GIT_CONFIG_KEY_1=core.hooksPath"
+            echo "GIT_CONFIG_VALUE_1=/dev/null"
+          } >> "$GITHUB_ENV"
+          if [ -e "$GITHUB_WORKSPACE/.git" ]; then
+            echo "::error::o .git da obra não pôde ser apagado"
+            exit 1
+          fi
 
   # Sem Claude e com a main baixada de novo (workflow_run: checkout padrão = branch padrão).
   concluir:

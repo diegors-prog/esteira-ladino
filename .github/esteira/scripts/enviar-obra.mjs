@@ -26,7 +26,7 @@
 // CLAUDE_PROJECT_DIR ou GITHUB_WORKSPACE (raiz do repositório), GITHUB_STEP_SUMMARY. Sai sempre com 0.
 
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -53,26 +53,34 @@ export const ERROS_DA_API = Object.freeze({
  * Configuração de todo git deste gancho. O código dos testes pode plantar no .git um repositório aninhado (gitlink)
  * cujo core.fsmonitor é um comando, e um `git status` comum o executaria aqui fora, com as credenciais do job.
  * Sem fsmonitor e sem hooks (a configuração da linha de comando vale também para os git filhos, inclusive nos
- * submódulos), sem descer em submódulo e só https (o file é do teste, com remoto local): nada de ssh nem ext::.
+ * submódulos), sem descer em submódulo e só os protocolos pedidos (em produção, só https: nada de file, ssh nem ext::).
  */
-export const CONFIG_BLINDADA = Object.freeze([
-  '-c', 'core.fsmonitor=false',
-  '-c', 'core.hooksPath=/dev/null',
-  '-c', 'submodule.recurse=false',
-  '-c', 'push.recurseSubmodules=no',
-  '-c', 'protocol.allow=never',
-  '-c', 'protocol.https.allow=always',
-  '-c', 'protocol.file.allow=always',
-]);
+export function configBlindada(protocolos = ['https']) {
+  return [
+    '-c', 'core.fsmonitor=false',
+    '-c', 'core.hooksPath=/dev/null',
+    '-c', 'submodule.recurse=false',
+    '-c', 'push.recurseSubmodules=no',
+    '-c', 'protocol.allow=never',
+    ...protocolos.flatMap((p) => ['-c', `protocol.${p}.allow=always`]),
+  ];
+}
+
+/** Protocolos que o gancho aceita: https; ESTEIRA_GIT_PROTOCOLOS existe só para os testes, que usam remoto local. */
+export function protocolosDoAmbiente(env = process.env) {
+  const pedidos = String(env.ESTEIRA_GIT_PROTOCOLOS ?? '').split(',').map((p) => p.trim()).filter((p) => /^[a-z]+$/.test(p));
+  return pedidos.length ? pedidos : ['https'];
+}
 
 /**
  * git preso ao repositório em `raiz`: GIT_DIR e GIT_COMMON_DIR fixos (um .git/commondir plantado não redireciona a
- * configuração para uma pasta dos testes) e CONFIG_BLINDADA em toda chamada. execFile com lista: nada passa por shell.
+ * configuração para uma pasta dos testes) e configBlindada em toda chamada. execFile com lista: nada passa por shell.
  */
-export function gitBlindado(raiz) {
+export function gitBlindado(raiz, { protocolos = ['https'] } = {}) {
   const pastaGit = join(raiz, '.git');
   const env = { ...process.env, GIT_DIR: pastaGit, GIT_COMMON_DIR: pastaGit, GIT_WORK_TREE: raiz };
-  return (args) => execFileSync('git', [...CONFIG_BLINDADA, ...args], {
+  const config = configBlindada(protocolos);
+  return (args) => execFileSync('git', [...config, ...args], {
     cwd: raiz, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 150_000,
   }).trim();
 }
@@ -86,9 +94,10 @@ export function contarPendentes(gitFn) {
   }
 }
 
+/** Pasta de verdade (lstat: um link simbólico para outra pasta não conta). */
 function ehPasta(caminho) {
   try {
-    return statSync(caminho).isDirectory();
+    return lstatSync(caminho).isDirectory();
   } catch {
     return false;
   }
@@ -184,7 +193,7 @@ function main() {
     return;
   }
   const base = (process.env.ESTEIRA_OBRA_BASE ?? '').trim() || 'main';
-  // O checkout do Actions cria o .git como pasta; outra coisa ali (arquivo apontando para fora) não é desta obra.
+  // O checkout do Actions cria o .git como pasta; outra coisa ali (arquivo ou link apontando para fora) não é desta obra.
   if (!ehPasta(join(raiz, '.git'))) {
     const resultado = { status: 'recusado', motivo: 'o .git da obra não é uma pasta do repositório' };
     const texto = linhaDoResumo({ evento: 'Stop', branch, resultado });
@@ -192,7 +201,7 @@ function main() {
     resumir(texto);
     return;
   }
-  const gitFn = gitBlindado(raiz);
+  const gitFn = gitBlindado(raiz, { protocolos: protocolosDoAmbiente() });
   const resultado = enviarObra({ branch, base, gitFn });
   const pendentes = contarPendentes(gitFn);
   const texto = linhaDoResumo({ evento: 'Stop', branch, resultado, pendentes });
