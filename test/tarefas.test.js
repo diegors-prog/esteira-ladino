@@ -33,7 +33,7 @@ describe('validarTitulo', () => {
   });
 
   it('aceita exatamente 120 caracteres e recusa 121', () => {
-    assert.equal(TITULO_MAX, 121);
+    assert.equal(TITULO_MAX, 120);
     assert.equal(validarTitulo('a'.repeat(120)).ok, true);
     const longo = validarTitulo('a'.repeat(121));
     assert.equal(longo.ok, false);
