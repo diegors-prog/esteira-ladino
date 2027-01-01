@@ -8,6 +8,7 @@
   --cor-texto: #1f2328;
   --cor-suave: #59636e;
   --cor-borda: #d1d9e0;
+  --cor-borda-tarefa: #d1d9e0;
   --cor-fundo: #f6f8fa;
   --cor-destaque: #0969da;
   --cor-erro: #b42318;
@@ -25,6 +26,7 @@
     --cor-texto: #e6edf3;
     --cor-suave: #9198a1;
     --cor-borda: #3d444d;
+    --cor-borda-tarefa: #656c76;
     --cor-fundo: #0d1117;
     --cor-destaque: #1f6feb;
     --cor-erro: #ff7b72;
@@ -132,7 +134,7 @@ button:disabled {
   padding: 0.6rem 0.75rem;
   margin-bottom: 0.5rem;
   background: var(--cor-superficie);
-  border: 1px solid var(--cor-borda);
+  border: 1px solid var(--cor-borda-tarefa);
   border-radius: 6px;
 }
 

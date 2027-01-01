@@ -68,6 +68,21 @@ describe('tema escuro', () => {
     }
   });
 
+  it('no escuro, a borda dos cartões é mais clara e se destaca do fundo', () => {
+    const m = css.match(/(?:^|\n)\.tarefa\s*\{([^}]*)\}/);
+    assert.ok(m, 'regra .tarefa não encontrada');
+    assert.match(m[1], /border:\s*1px solid var\(--cor-borda-tarefa\)/);
+    assert.equal(claro['--cor-borda-tarefa'], claro['--cor-borda'], 'no claro a borda dos cartões não muda');
+    assert.ok(
+      luminancia(escuro['--cor-borda-tarefa']) > luminancia(escuro['--cor-borda']),
+      'no escuro a borda dos cartões precisa ser mais clara que a borda comum',
+    );
+    for (const fundo of ['--cor-fundo', '--cor-superficie']) {
+      const razao = contraste(escuro['--cor-borda-tarefa'], escuro[fundo]);
+      assert.ok(razao >= 3, `--cor-borda-tarefa sobre ${fundo}: ${razao.toFixed(2)}:1`);
+    }
+  });
+
   for (const [tema, cores] of [['claro', claro], ['escuro', escuro]]) {
     it(`tem contraste mínimo de 4.5:1 no tema ${tema}`, () => {
       const pares = [
