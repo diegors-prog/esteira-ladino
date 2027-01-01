@@ -21,6 +21,7 @@
   background: var(--cor-fundo);
 }
 
+/* Tema escuro: segue a preferência do sistema, sem botão para alternar. */
 @media (prefers-color-scheme: dark) {
   :root {
     --cor-texto: #e6edf3;
