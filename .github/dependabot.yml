@@ -1,14 +1,23 @@
-# Atualiza as actions fixadas por SHA nos workflows (o comentário "# vX.Y.Z" ao lado diz a versão).
-# O PR do Dependabot roda a CI no push (branches dependabot/**) e, com o CODEOWNERS, só entra com a sua
-# aprovação. Antes de aprovar uma troca do anthropics/claude-code-action, leia o changelog: ele muda rápido
-# e é quem recebe os seus tokens. A imagem do actionlint (docker://, por digest) não entra aqui: troca à mão.
+# Esteira · Dependabot. Vai em .github/dependabot.yml (junte com o seu, se já tiver um).
+# As versões novas do núcleo chegam como 1 PR só, com os 5 chamadores, cada um com o SHA da tag e o "# vX.Y.Z". Com o
+# núcleo em 0.x, só as correções (patch) vêm por aqui: uma versão minor pode mudar o contrato dos chamadores e vem
+# com instruções no CHANGELOG do núcleo. As outras actions do repositório vêm num PR separado, 3 dias depois de
+# saírem (dá tempo de uma versão ruim ser retirada).
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directory: "/"
     schedule:
-      interval: weekly
+      interval: daily
     groups:
+      esteira:
+        patterns: ["diegors-prog/esteira/*"]
       actions:
-        patterns:
-          - "*"
+        patterns: ["*"]
+        exclude-patterns: ["diegors-prog/esteira/*"]
+    cooldown:
+      default-days: 3
+      exclude: ["diegors-prog/esteira/*"]
+    ignore:
+      - dependency-name: "diegors-prog/esteira/*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

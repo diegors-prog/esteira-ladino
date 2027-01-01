@@ -13,11 +13,22 @@ A lista mostra as pendentes primeiro e, dentro de cada grupo, as mais novas prim
 ## Como é feito
 
 - Node 22, ESM, **zero dependências npm** (só a biblioteca padrão). Sem framework, sem bundler, sem banco.
-- Domínio puro em `src/tarefas.js` (também carregado pelo navegador em `/dominio/tarefas.js`).
+- Camadas: domínio puro em `src/tarefas.js` (também carregado pelo navegador em `/dominio/tarefas.js`); repositório
+  em `src/repositorio.js` (padrão Repository, com duas implementações trocáveis: memória e arquivo); servidor HTTP em
+  `src/servidor.js`; tela em `public/`. Regra de negócio (validar título, ordenar) fica no domínio: a tela importa
+  de `/dominio/tarefas.js`, sem duplicar a regra no `app.js`.
 - Dados num arquivo JSON (`data/tarefas.json`), com escrita atômica. Nos testes, repositório em memória.
 - API JSON em `/api/tarefas` (listar, criar, alterar, apagar) e tela em `public/`.
-- Segurança: CSP `default-src 'self'`, corpo até 10 KB, estáticos por lista fechada, dado do usuário na tela só por
-  `textContent`.
+- Testes: domínio em `test/tarefas.test.js`; API em `test/api.test.js` (servidor na porta 0 com `RepositorioMemoria`,
+  via `fetch`); arquivo novo de teste em `test/<nome>.test.js`. Cada mudança cobre o caminho feliz e pelo menos um
+  caso de erro.
+- Segurança: CSP `default-src 'self'` e os cabeçalhos de segurança do `src/servidor.js` (nada de `<script>` ou
+  `<style>` inline, nem atributo `onclick`); corpo até 10 KB, e JSON inválido vira 400; estáticos por lista fechada,
+  nunca um caminho vindo da URL; dado do usuário na tela só por `textContent` ou `createElement`; no disco, só
+  `data/tarefas.json`, com escrita atômica e nenhum nome de arquivo vindo do usuário.
+- Tela: todo controle com rótulo (`<label>` ou `aria-label`), foco visível, tudo operável pelo teclado, contraste
+  mínimo de 4.5:1, alvo de toque de pelo menos 44 px e `aria-live` quando a lista muda. No celular, tela estreita
+  sem rolagem horizontal. Sem biblioteca de UI.
 
 ## Restrições
 
@@ -27,7 +38,8 @@ A lista mostra as pendentes primeiro e, dentro de cada grupo, as mais novas prim
 - Dados antigos em `data/tarefas.json` continuam abrindo depois de qualquer mudança.
 - Título de tarefa: de 1 a 120 caracteres, depois de tirar os espaços das pontas.
 - Tudo em português do Brasil, inclusive mensagens de erro da API.
-- A esteira não mexe em `.github/**`, `.claude/**`, `.esteira/**`, `CLAUDE.md`, `package.json`, `.gitignore` nem `.mcp.json`.
+- A esteira não mexe no `package.json`, além dos caminhos que o núcleo protege sempre (`.github/`, `.esteira/`,
+  `CLAUDE.md`, as pastas `.claude/` e os outros do `CONTRATO.md` do núcleo).
 
 ## Fora do escopo
 
@@ -35,7 +47,7 @@ A lista mostra as pendentes primeiro e, dentro de cada grupo, as mais novas prim
 - Banco de dados externo, nuvem, deploy, aplicativo nativo de celular.
 - Notificações (e-mail, push, Telegram) a partir do app.
 - Integração com serviços de terceiros ou qualquer chamada de rede para fora do próprio servidor.
-- Mudanças na própria esteira (workflows, scripts, configuração): são feitas à mão, por PR humano.
+- Mudanças na própria esteira (chamadores, configuração): são feitas à mão, por PR humano.
 
 ## Ideias que cabem (de propósito ficaram de fora do app)
 

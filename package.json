@@ -9,6 +9,6 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test \"test/**/*.test.js\" \".github/esteira/scripts/test/**/*.test.mjs\""
+    "test": "node --test \"test/**/*.test.js\""
   }
 }

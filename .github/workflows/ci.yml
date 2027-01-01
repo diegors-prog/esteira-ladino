@@ -1,14 +1,14 @@
 name: CI
 
-# Roda em todo push de main, feature/**, fix/** (as branches da esteira e as suas) e dependabot/**.
-# Só no push, de propósito: o PR da esteira é aberto com o GITHUB_TOKEN e, desde junho de 2026, o GitHub
-# segura o run de pull_request desse PR esperando aprovação manual. Um run retido no mesmo commit podia
-# deixar os checks exigidos (testes, actionlint) em "Expected — Waiting". O check do push aparece no PR do
-# mesmo jeito (mesmo commit). Branch fora desses padrões não tem CI e o ruleset barra o merge dela.
+# Roda em todo push da main, das branches da esteira (esteira/**), das suas (feature/**, fix/**) e do Dependabot.
+# Só no push, de propósito: o PR da esteira é aberto pelo GITHUB_TOKEN, e o GitHub segura o run de pull_request
+# desse PR esperando aprovação manual. O check do push aparece no PR do mesmo jeito (mesmo commit). Branch fora
+# desses padrões não tem CI, e o ruleset barra o merge dela.
 on:
   push:
     branches:
       - main
+      - "esteira/**"
       - "feature/**"
       - "fix/**"
       - "dependabot/**"
@@ -60,37 +60,3 @@ jobs:
         uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
         with:
           args: -color
-
-  # Prova, a cada push, que o runner aceita o isolamento OBRIGATÓRIO das obras: os mesmos comandos do passo
-  # "Prepara o isolamento dos subprocessos (bubblewrap)" de esteira-implementar, -ajustar e -corrigir-ci
-  # (o teste workflows.test.mjs confere que os quatro blocos são iguais). Não é check exigido no ruleset.
-  isolamento:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Prepara o isolamento dos subprocessos (bubblewrap)
-        run: |
-          if command -v apt-get >/dev/null && command -v sudo >/dev/null; then
-            for i in 1 2 3; do
-              sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat && break
-              echo "apt-get attempt $i failed, retrying..."
-              sleep 5
-            done
-          fi
-          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && command -v sudo >/dev/null; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          # Obrigatório: o Claude roda aqui o código dos testes que escreve. Sem isolamento, não roda.
-          if ! bwrap --ro-bind / / --unshare-pid true; then
-            echo "motivo=o isolamento dos comandos do Claude (bubblewrap) não ficou pronto no runner; tente de novo" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-          echo "isolamento pronto: $(bwrap --version)"
-          # O isolamento do Claude Code cria arquivos vazios na raiz (.bashrc, .gitconfig, .mcp.json, .vscode...) para
-          # proteger esses caminhos contra escrita (Claude Code 2.1.345, visto em 13/12/2026). Vão para o exclude: sem
-          # isso o git status do Claude os lista e um git add amplo os levaria ao PR (o .mcp.json ainda pausaria a obra).
-          # Na CI, sem checkout, não faz nada: existe para os quatro blocos serem iguais.
-          if [ -d .git/info ]; then
-            printf '%s\n' /.bash_profile /.bashrc /.gitconfig /.idea /.mcp.json /.profile /.ripgreprc /.vscode /.zprofile /.zshrc /scripts >> .git/info/exclude
-          fi
