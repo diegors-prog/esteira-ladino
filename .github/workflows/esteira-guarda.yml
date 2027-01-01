@@ -1,0 +1,18 @@
+# Esteira · guarda. Gerado a partir do núcleo v0.1.0. Não edite à mão: a atualização regenera este arquivo.
+# Lógica e segurança em diegors-prog/esteira. Os filtros do if: fazem parte do contrato 1 (CONTRATO.md).
+name: Esteira · guarda
+on:
+  push:
+    branches: ['main']
+permissions: {}
+jobs:
+  esteira:
+    if: >-
+      vars.ESTEIRA_DESLIGADA != 'true'
+    permissions: { contents: read, issues: write, pull-requests: read }
+    uses: diegors-prog/esteira/.github/workflows/esteira-guarda.yml@7ea1188c6a28383965fe9dec01ed9962368d2ca9 # v0.1.0
+    with: { chamador: '1' }
+    secrets:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      ESTEIRA_WEBHOOK_URL: ${{ secrets.ESTEIRA_WEBHOOK_URL }}

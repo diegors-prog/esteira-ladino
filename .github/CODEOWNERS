@@ -1,14 +1,26 @@
-# Todo arquivo tem dono: nenhum PR entra sem a aprovação dele, nem um que só mexa no código do app.
-# Sem a linha "*", o app do Claude poderia aprovar (e um Claude manipulado, fazer merge de) um PR da esteira
-# que só toca src/, public/ ou test/: o autor desses PRs é o github-actions[bot], não o app.
-# Só vale quando o ruleset da main exige "Require review from Code Owners" (README, Configuração, passo 4).
-# Bot nenhum é dono: aprovação de bot não destrava nada. A última regra que casa vence; as linhas de baixo
-# deixam explícitos os caminhos que mudam a própria esteira ou as regras do Claude.
-*               @diegors-prog
-/.github/       @diegors-prog
-/.claude/       @diegors-prog
-/.esteira/      @diegors-prog
-/CLAUDE.md      @diegors-prog
-/package.json   @diegors-prog
-/.gitignore     @diegors-prog
-/.mcp.json      @diegors-prog
+# Dono de tudo: toda mudança passa pela revisão do dono (o ruleset da main exige a revisão de Code Owners).
+# Bot nenhum é dono: aprovação de bot não destrava nada.
+* @diegors-prog
+
+# esteira:inicio
+# Bloco da esteira: vai no FIM do .github/CODEOWNERS, depois da linha "* @diegors-prog" do topo. No CODEOWNERS vale a
+# última regra que casa: assim estes caminhos pedem sempre a revisão do dono, mesmo com outras regras acima.
+# São os caminhos que nenhuma obra pode tocar (os fixos do núcleo). Acrescente antes do "esteira:fim" os
+# caminhos.protegidos do seu .esteira/config.json, um por linha, com o mesmo @diegors-prog no fim.
+/.github/ @diegors-prog
+/.esteira/ @diegors-prog
+/.husky/ @diegors-prog
+/.gitignore @diegors-prog
+/.gitattributes @diegors-prog
+/.gitmodules @diegors-prog
+/.mcp.json @diegors-prog
+/.claude.json @diegors-prog
+/.ripgreprc @diegors-prog
+/CODEOWNERS @diegors-prog
+/docs/CODEOWNERS @diegors-prog
+CLAUDE.md @diegors-prog
+CLAUDE.local.md @diegors-prog
+AGENTS.md @diegors-prog
+.claude/ @diegors-prog
+/package.json @diegors-prog
+# esteira:fim
