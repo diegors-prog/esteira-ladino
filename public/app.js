@@ -1,6 +1,6 @@
 // Tela da lista de tarefas. A validação do título vem do mesmo arquivo de domínio que o servidor usa.
 // Dado do usuário só entra na página por textContent / atributos: nunca por innerHTML.
-import { contarConcluidas, contarPendentes, textoPendentes, validarTitulo } from '/dominio/tarefas.js';
+import { contarConcluidas, contarPendentes, textoPendentes, tituloDaAba, validarTitulo } from '/dominio/tarefas.js';
 
 const formulario = document.querySelector('#form-tarefa');
 const campo = document.querySelector('#titulo');
@@ -64,6 +64,8 @@ function desenhar(tarefas) {
   // Com a lista vazia, o aviso de "nenhuma tarefa ainda" já basta.
   contador.textContent = textoPendentes(contarPendentes(tarefas));
   contador.hidden = tarefas.length === 0;
+  // A aba mostra quantas faltam; todas as ações passam por aqui depois de recarregar a lista.
+  document.title = tituloDaAba(contarPendentes(tarefas));
   // O botão de limpar só aparece quando há o que limpar.
   const concluidas = contarConcluidas(tarefas);
   botaoLimpar.textContent = `Limpar concluídas (${concluidas})`;
