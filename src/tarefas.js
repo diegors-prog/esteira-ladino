@@ -91,3 +91,11 @@ export function textoPendentes(quantidade) {
   }
   return `${quantidade} tarefas pendentes`;
 }
+
+/** Título da aba do navegador: "(N) Tarefas" com pendentes, só "Tarefas" sem nenhuma. */
+export function tituloDaAba(pendentes) {
+  if (pendentes > 0) {
+    return `(${pendentes}) Tarefas`;
+  }
+  return 'Tarefas';
+}
