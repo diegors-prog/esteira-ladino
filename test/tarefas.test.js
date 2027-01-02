@@ -9,6 +9,7 @@ import {
   criarTarefa,
   ordenar,
   textoPendentes,
+  tituloDaAba,
   validarTitulo,
 } from '../src/tarefas.js';
 
@@ -168,5 +169,29 @@ describe('textoPendentes', () => {
 
   it('com 3 tarefas e 1 concluída mostra 2 pendentes', () => {
     assert.equal(textoPendentes(contarPendentes(tresComUmaConcluida)), '2 tarefas pendentes');
+  });
+});
+
+describe('tituloDaAba', () => {
+  it('mostra a quantidade de pendentes depois do nome', () => {
+    assert.equal(tituloDaAba(3), 'Tarefas - 3 pendentes');
+    assert.equal(tituloDaAba(12), 'Tarefas - 12 pendentes');
+  });
+
+  it('usa o singular com uma só', () => {
+    assert.equal(tituloDaAba(1), 'Tarefas - 1 pendente');
+  });
+
+  it('fica só "Tarefas" sem pendentes', () => {
+    assert.equal(tituloDaAba(0), 'Tarefas');
+  });
+
+  it('fica só "Tarefas" com a lista vazia', () => {
+    assert.equal(tituloDaAba(contarPendentes([])), 'Tarefas');
+  });
+
+  it('não conta as concluídas', () => {
+    assert.equal(tituloDaAba(contarPendentes(tresComUmaConcluida)), 'Tarefas - 2 pendentes');
+    assert.equal(tituloDaAba(contarPendentes([{ id: 'a', concluida: true }])), 'Tarefas');
   });
 });
