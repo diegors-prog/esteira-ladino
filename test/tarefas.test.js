@@ -173,13 +173,13 @@ describe('textoPendentes', () => {
 });
 
 describe('tituloDaAba', () => {
-  it('mostra a quantidade de pendentes entre parênteses', () => {
-    assert.equal(tituloDaAba(3), '(3) Tarefas');
-    assert.equal(tituloDaAba(12), '(12) Tarefas');
+  it('mostra a quantidade de pendentes depois do nome', () => {
+    assert.equal(tituloDaAba(3), 'Tarefas - 3 pendentes');
+    assert.equal(tituloDaAba(12), 'Tarefas - 12 pendentes');
   });
 
-  it('mostra a quantidade também com uma só', () => {
-    assert.equal(tituloDaAba(1), '(1) Tarefas');
+  it('usa o singular com uma só', () => {
+    assert.equal(tituloDaAba(1), 'Tarefas - 1 pendente');
   });
 
   it('fica só "Tarefas" sem pendentes', () => {
@@ -191,7 +191,7 @@ describe('tituloDaAba', () => {
   });
 
   it('não conta as concluídas', () => {
-    assert.equal(tituloDaAba(contarPendentes(tresComUmaConcluida)), '(2) Tarefas');
+    assert.equal(tituloDaAba(contarPendentes(tresComUmaConcluida)), 'Tarefas - 2 pendentes');
     assert.equal(tituloDaAba(contarPendentes([{ id: 'a', concluida: true }])), 'Tarefas');
   });
 });
